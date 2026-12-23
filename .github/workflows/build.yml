@@ -1,0 +1,63 @@
+name: Gerar instalador
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        run: python -m pip install --upgrade pip pyinstaller PySide6-Essentials
+
+      - name: Conferir o Qt
+        run: python -c "from PySide6.QtCore import qVersion; print('Qt', qVersion(), 'OK')"
+
+      - name: Gerar o programa
+        run: python -m PyInstaller --noconfirm --clean --onedir --windowed --uac-admin --icon shiro_boost.ico --name ShiroBoost --collect-all PySide6 --collect-all shiboken6 launcher.py
+
+      - name: Conferir DLLs do Qt
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist\ShiroBoost\_internal\PySide6\Qt6Core.dll")) { throw "Qt6Core.dll nao entrou no programa gerado" }
+          if (-not ((Test-Path "dist\ShiroBoost\_internal\shiboken6\shiboken6.abi3.dll") -or (Test-Path "dist\ShiroBoost\_internal\PySide6\shiboken6.abi3.dll"))) { throw "shiboken6.abi3.dll nao entrou no programa gerado" }
+
+      - name: Copiar a pasta app
+        shell: pwsh
+        run: |
+          Copy-Item -Recurse -Force app dist\ShiroBoost\app
+          Copy-Item -Force shiro_boost.ico dist\ShiroBoost\shiro_boost.ico
+
+      - name: Instalar o Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Gerar o instalador
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer.iss
+          if (-not (Test-Path "Output\ShiroBoost_Setup.exe")) { throw "Instalador nao foi gerado" }
+
+      - name: Guardar o instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShiroBoost_Setup
+          path: Output/ShiroBoost_Setup.exe
+
+      - name: Anexar o instalador a Release da tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload $env:GITHUB_REF_NAME Output/ShiroBoost_Setup.exe --clobber
