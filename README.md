@@ -84,8 +84,12 @@ Este repositório é a **única fonte oficial** do Shiro Boost. Downloads e atua
 
 © 2026 Daniel Melo (shiro-fps). Todos os direitos reservados. O código está disponível para consulta, mas cópia, modificação ou redistribuição não são autorizadas sem permissão do autor.
 
-## Créditos e marcas
+## Contribuidores
 
-O Shiro Boost foi desenvolvido por Daniel Melo com a ajuda das inteligências artificiais Claude e Muse, que auxiliaram na programação, na revisão e na documentação do projeto.
+- **Daniel Melo** — criador e mantenedor do Shiro Boost.
+- **Claude** (Anthropic) — inteligência artificial que auxiliou na programação e na revisão.
+- **Muse** (Meta) — inteligência artificial que auxiliou na programação, na revisão e na documentação.
+
+## Créditos e marcas
 
 Interface feita com [PySide6](https://doc.qt.io/qtforpython-6/) (Qt for Python), empacotada com [PyInstaller](https://pyinstaller.org/) e instalador feito com [Inno Setup](https://jrsoftware.org/isinfo.php). Windows, Xbox e outros nomes citados pertencem aos seus respectivos donos; este projeto não é afiliado nem endossado por eles.
