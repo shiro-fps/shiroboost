@@ -6,7 +6,11 @@ Aplicativo para Windows que reúne, em uma interface única, otimizações, manu
 
 ## Como é o app
 
-![Página Limpeza do Shiro Boost](docs/limpeza.png)
+| Otimizações | Limpeza |
+|---|---|
+| ![Página Otimizações do Shiro Boost](docs/otimizacoes.png) | ![Página Limpeza do Shiro Boost](docs/limpeza.png) |
+| **Drivers** | **Programas** |
+| ![Página Drivers do Shiro Boost](docs/drivers.png) | ![Página Programas do Shiro Boost](docs/programas.png) |
 
 ## O que o app faz
 
