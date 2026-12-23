@@ -1,0 +1,27 @@
+# ---------------------------------------------------------------
+# Shiro Boost - o que NAO vai para o GitHub
+# ---------------------------------------------------------------
+
+# Gerado pelo GERAR_PROGRAMA.bat (pesado; vai somente nas Releases)
+dist/
+build/
+Output/
+*.exe
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Logs e relatorios gerados pelo app (podem conter o nome de usuario do Windows)
+*.log
+relatorio_*.txt
+manutencao_*.log
+reiniciar_*.log
+
+# Editor / sistema
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

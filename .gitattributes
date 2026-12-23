@@ -1,0 +1,6 @@
+# Mantem as quebras de linha corretas ao baixar o projeto em outro PC
+* text=auto
+*.bat text eol=crlf
+*.py text eol=lf
+*.ico binary
+*.png binary

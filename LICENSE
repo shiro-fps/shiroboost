@@ -1,0 +1,23 @@
+Shiro Boost
+Copyright (c) 2026 Daniel Melo (shiro-fps). Todos os direitos reservados.
+
+Este repositório é a única fonte oficial do Shiro Boost:
+https://github.com/shiro-fps/shiroboost
+
+É permitido:
+- baixar e usar o instalador oficial publicado nas Releases deste repositório;
+- consultar o código-fonte publicado neste repositório.
+
+Não é permitido, sem permissão prévia e expressa do autor:
+- copiar, modificar ou redistribuir o código-fonte, no todo ou em parte;
+- distribuir versões modificadas do programa;
+- usar o nome "Shiro Boost" ou a identidade visual do projeto em outro produto.
+
+O programa é fornecido "como está", sem garantia de qualquer tipo, expressa ou
+implícita. O autor não se responsabiliza por danos decorrentes do uso do
+programa. Antes de aplicar opções com risco, crie um ponto de restauração e
+leia a descrição de cada opção no próprio aplicativo.
+
+Bibliotecas e ferramentas de terceiros usadas pelo projeto (como PySide6/Qt,
+PyInstaller e Inno Setup) permanecem sob as licenças de seus respectivos
+autores.
