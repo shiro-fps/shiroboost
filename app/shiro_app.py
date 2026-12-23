@@ -89,6 +89,7 @@ CAT_SVG = {"Proteção": "shield", "Limpeza": "trash", "Rede": "globe", "Atualiz
            "Memória": "memory", "Navegadores": "globe", "Comunicação": "message", "Desenvolvimento": "code", "Documentos": "file-text",
            "Jogos": "gamepad", "Multimídia": "film", "Utilitários": "wrench", "Segurança": "lock", "Runtimes": "layers", "Outro": "plus"}
 NAV = (("painel", "home", "Painel"), ("otim", "zap", "Otimizações"), ("limpeza", "trash", "Limpeza"), ("debloat", "app-x", "Debloat"),
+       ("drivers", "cpu", "Drivers"), ("appopt", "gauge", "Otimizar apps"),
        ("manut", "wrench", "Manutenção"), ("inic", "rocket", "Inicialização"), ("rest", "shield", "Restauração"),
        ("apps", "package", "Programas"), ("tools", "wrench", "Ferramentas"), ("logs", "file-text", "Relatório e logs"), ("config", "settings", "Configurações"))
 
@@ -229,14 +230,24 @@ class FlowGrid(QWidget):
     def showEvent(self, e):
         super().showEvent(e); QTimer.singleShot(0, self._fit); QTimer.singleShot(150, self._fit)
     def _fit(self):
-        """Altura mínima de cada cartão para a largura REAL da coluna: títulos/textos que quebram em várias linhas não se sobrepõem."""
+        """Altura exata de cada cartão para a largura REAL da coluna e altura mínima de cada
+        linha da grade: conteúdo que aparece depois (ex.: notas da medição) nunca sobrepõe
+        o cartão da linha seguinte."""
         shown = [w for w in self.items if w in self.vis]
-        if not shown: return
+        if not shown or self.width() <= 0: return
         cols = max(1, self._cols or 1); sp = self.g.spacing(); cw = max(60, int((self.width() - sp * (cols - 1)) / cols))
-        for w in shown:
+        rows = {}
+        for i, w in enumerate(shown):
             lay = w.layout()
             h = lay.totalHeightForWidth(cw) if (lay is not None and lay.hasHeightForWidth()) else w.sizeHint().height()
-            if h > 0 and w.minimumHeight() != h: w.setMinimumHeight(h)
+            if h > 0:
+                if w.height() != h or w.minimumHeight() != h: w.setFixedHeight(h)
+                r = i // cols; rows[r] = max(rows.get(r, 0), h)
+        total = 0
+        for r in range((len(shown) + cols - 1) // cols):
+            rh = rows.get(r, 0); self.g.setRowMinimumHeight(r, rh); total += rh
+        if rows: total += sp * (len(rows) - 1)
+        if total > 0 and self.minimumHeight() != total: self.setMinimumHeight(total)
         self.updateGeometry()
     def _layout(self, force):
         cols = max(1, self.colsfn(self.width()))
@@ -370,7 +381,7 @@ def app_icon():
 
 # ---------------------------------------------------------------- janela
 class Janela(QMainWindow):
-    KEYS = ["painel", "otim", "limpeza", "debloat", "manut", "rest", "apps", "tools", "logs", "config", "inic", "agenda"]
+    KEYS = ["painel", "otim", "limpeza", "debloat", "drivers", "appopt", "manut", "rest", "apps", "tools", "logs", "config", "inic", "agenda"]
     APP_NAMES = {"install": "Instalar", "upgrade": "Atualizar", "uninstall": "Desinstalar"}
 
     def __init__(self):
@@ -390,6 +401,8 @@ class Janela(QMainWindow):
         self.su_cards, self.st_cards, self.su_removed_cards = [], [], []
         self.db_rows, self.db_cards, self.db_removed_cards, self.db_sel = [], [], [], set()
         self.db_loaded, self.db_loading = False, False
+        self.dr_rows, self.dr_loaded, self.dr_loading = [], False, False
+        self.ao_rows, self.ao_loaded, self.ao_loading = [], False, False
         self.su_loaded, self.update_info, self._disks_at = set(), None, 0.0
         self.toggles, self.combos, self.cards = {}, {}, {}
         self.tw_badges, self.mn_cards, self.risk_lbls = {}, {}, {}
@@ -415,7 +428,7 @@ class Janela(QMainWindow):
         right = QVBoxLayout(); right.setSpacing(0); h.addLayout(right, 1)
         right.addWidget(self._topbar())
         self.stack = QStackedWidget(); right.addWidget(self.stack, 1)
-        for fn in (self._pg_painel, self._pg_otim, self._pg_limpeza, self._pg_debloat, self._pg_manut, self._pg_rest, self._pg_apps, self._pg_tools, self._pg_logs,
+        for fn in (self._pg_painel, self._pg_otim, self._pg_limpeza, self._pg_debloat, self._pg_drivers, self._pg_appopt, self._pg_manut, self._pg_rest, self._pg_apps, self._pg_tools, self._pg_logs,
                    self._pg_config, self._pg_inic, self._pg_agenda):
             self.stack.addWidget(fn())
         right.addWidget(self._runbar())
@@ -553,6 +566,9 @@ class Janela(QMainWindow):
         if key == "agenda": self.reload_sched()
         if key == "limpeza": self.scan_clean()
         if key == "debloat" and not self.db_loaded: self._load_debloat()
+        if key == "drivers" and not self.dr_loaded: self._load_drivers()
+        if key == "appopt" and not self.ao_loaded: self._load_appopt()
+        if key == "painel": self._refresh_results()
         QTimer.singleShot(60, self._refit_page)
         self._update_runbar()
 
@@ -661,7 +677,34 @@ class Janela(QMainWindow):
             for key, label in rows:
                 r = QHBoxLayout(); r.addWidget(lbl(label, "muted")); r.addStretch(); x = lbl("—", bold=True); r.addWidget(x); v.addLayout(r); store[key] = x
             two.addWidget(c)
-        lay.addLayout(two); lay.addStretch(); return sa
+        lay.addLayout(two)
+        rc = cartao(); rv = QVBoxLayout(rc); rv.setContentsMargins(16, 14, 16, 14); rv.setSpacing(4)
+        rv.addWidget(lbl("Resultados medidos", "h2"))
+        rv.addWidget(lbl("Somente números já registrados pelo próprio app. Sem registro, o valor é zero — nada é estimado.", "muted", wrap=True))
+        rv.addSpacing(6); self.res_rows = {}
+        for key, label in (("clean", "Espaço liberado em limpezas"), ("debloat", "Apps pré-instalados removidos"),
+                           ("startup", "Entradas de inicialização removidas"), ("appcache", "Cache de apps limpo")):
+            r = QHBoxLayout(); r.addWidget(lbl(label, "muted")); r.addStretch()
+            x = lbl("—", bold=True); r.addWidget(x); rv.addLayout(r); self.res_rows[key] = x
+        self.res_empty = lbl("Ainda não há resultados registrados. Limpezas, remoções e caches executados por aqui passam a aparecer neste cartão.", "muted", wrap=True)
+        rv.addWidget(self.res_empty); lay.addWidget(rc)
+        lay.addStretch(); return sa
+
+    def _refresh_results(self):
+        if not hasattr(self, "res_rows"): return
+        try:
+            r = M.measured_results(self.cfg)
+        except Exception:
+            return
+        self.res_rows["clean"].setText(
+            f"{M.fmt_size(r['clean_freed'])} em {r['clean_runs']} limpeza(s)" + (f" · última em {r['clean_last']}" if r["clean_last"] else "")
+            if r["clean_runs"] else "0 B")
+        self.res_rows["debloat"].setText(str(r["debloat_removed"]))
+        self.res_rows["startup"].setText(str(r["startup_removed"]))
+        self.res_rows["appcache"].setText(
+            f"{M.fmt_size(r['app_cache_freed'])} em {r['app_cache_runs']} vez(es)" if r["app_cache_runs"] else "0 B")
+        total = r["clean_runs"] + r["debloat_removed"] + r["startup_removed"] + r["app_cache_runs"]
+        self.res_empty.setVisible(total == 0)
 
     def quick_maintenance(self):
         self.apply_preset("limpeza", "rapida"); self.show_page("limpeza")
@@ -1128,6 +1171,12 @@ class Janela(QMainWindow):
         else:
             size, files = "—", "não foi possível medir"; note = "Motivo: " + str(r.get("error") or "desconhecido")[:160]
         ui["size"].setText(size); ui["files"].setText(files); ui["note"].setText(note); ui["box"].setVisible(bool(note))
+        if not getattr(self, "_cl_fit_pending", False):
+            self._cl_fit_pending = True
+            def _refit():
+                self._cl_fit_pending = False
+                for _hdr, grid in getattr(self, "cl_groups", {}).values(): grid._fit()
+            QTimer.singleShot(0, _refit)
 
     def _cl_refresh_all(self):
         if not self.cl_ui: return
@@ -1426,6 +1475,221 @@ class Janela(QMainWindow):
                 self.info("Alguns apps não puderam ser removidos:\n\n" + "\n".join(lines), "warn")
             self._load_debloat(force=True)
         bg(lambda: M.remove_debloat(pkgs), done)
+
+    # ---------------------------------------------------------- DRIVERS
+    def _pg_drivers(self):
+        w, v = page_box()
+        v.addWidget(header("Drivers", "Inventário somente leitura dos drivers instalados. Nada é baixado nem instalado por aqui."))
+        info = cartao("info"); ih = QHBoxLayout(info); ih.setContentsMargins(14, 10, 14, 10); ih.setSpacing(10)
+        ih.addWidget(icon_label("shield", T["accent"], 18), 0, Qt.AlignTop)
+        ih.addWidget(lbl("Atualização de driver só por caminho oficial: o Windows Update ou a página do fabricante do hardware. "
+                         "Driver de fonte genérica ou desconhecida é risco de instabilidade e de código malicioso, e nunca é oferecido aqui. "
+                         "Antes de atualizar qualquer driver, é recomendável criar um ponto de restauração (botão no topo).", "muted", wrap=True), 1)
+        v.addWidget(info)
+        self.dr_search = self._search_box("Buscar driver, fabricante ou classe…", self._dr_render); v.addWidget(self.dr_search)
+        bar = QWidget(); bh = QHBoxLayout(bar); bh.setContentsMargins(0, 0, 0, 0); bh.setSpacing(8)
+        self.dr_status = lbl("A lista é carregada ao abrir esta página.", "muted"); bh.addWidget(self.dr_status, 1)
+        bh.addWidget(btn("Abrir Windows Update", "primary", self._dr_open_update, "download"))
+        self.dr_btn_refresh = btn("Atualizar lista", "ghost", lambda: self._load_drivers(True), "refresh")
+        bh.addWidget(self.dr_btn_refresh); v.addWidget(bar)
+        sa, lay = scroll_page(); self.dr_lay = lay; lay.addStretch(); v.addWidget(sa, 1); return w
+
+    def _load_drivers(self, force=False):
+        if self.dr_loading or (self.dr_loaded and not force): return
+        self.dr_loading = True; self.dr_status.setText("Lendo o inventário de drivers…")
+        self.dr_btn_refresh.setEnabled(False)
+        bg(M.list_drivers, self._on_drivers)
+
+    def _on_drivers(self, res):
+        self.dr_loading = False; self.dr_btn_refresh.setEnabled(True)
+        if isinstance(res, Exception):
+            self.dr_rows = []; self.dr_loaded = False
+            self.dr_status.setText("Não foi possível ler o inventário de drivers.")
+            self._clear_layout(self.dr_lay)
+            self.dr_lay.addWidget(lbl(f"Motivo: {res}", "muted", wrap=True)); self.dr_lay.addStretch(); return
+        self.dr_rows = res; self.dr_loaded = True
+        old = sum(1 for d in res if d["old"] and d["important"])
+        self.dr_status.setText(f"{len(res)} driver(s) no inventário." +
+                               (f" {old} de classe importante com mais de 2 anos." if old else ""))
+        self._dr_render()
+
+    def _dr_row(self, d):
+        c = cartao(); h = QHBoxLayout(c); h.setContentsMargins(16, 10, 16, 10); h.setSpacing(12)
+        col = QVBoxLayout(); col.setSpacing(2)
+        col.addWidget(lbl(d["name"], bold=True, size=14, wrap=True))
+        meta = " · ".join(x for x in (d["manufacturer"], d["class_label"],
+                                      f"versão {d['version']}" if d["version"] else "",
+                                      f"de {d['date']}" if d["date"] else "sem data registrada") if x)
+        col.addWidget(lbl(meta, "muted", size=12, wrap=True))
+        h.addLayout(col, 1)
+        if d["old"]:
+            tag = lbl("mais de 2 anos", size=12, color=T["warn"])
+            tag.setStyleSheet(f"color:{T['warn']};font-size:12px;border:1px solid {T['line']};border-radius:8px;padding:1px 7px")
+            h.addWidget(tag, 0, Qt.AlignVCenter)
+        if d["vendor"]:
+            h.addWidget(btn(f"Página oficial {d['vendor_name']}", "ghost",
+                            lambda k=d["vendor"]: self._dr_open_vendor(k), "globe"), 0, Qt.AlignVCenter)
+        return c
+
+    def _dr_render(self):
+        if not hasattr(self, "dr_lay"): return
+        q = norm(self.dr_search.text().strip()) if hasattr(self, "dr_search") else ""
+        rows = [d for d in self.dr_rows
+                if not q or q in norm(f"{d['name']} {d['manufacturer']} {d['class_label']} {d['version']}")]
+        self._clear_layout(self.dr_lay)
+        if self.dr_loaded and not rows:
+            self.dr_lay.addWidget(lbl("Nenhum driver encontrado para a busca." if q else "Nenhum driver no inventário.", "muted", wrap=True))
+        destaque = [d for d in rows if d["important"] and d["old"]]
+        if destaque:
+            self.dr_lay.addWidget(lbl("Merecem atenção", "cat"))
+            self.dr_lay.addWidget(lbl("Drivers de vídeo, rede, áudio, sistema ou armazenamento com mais de 2 anos. "
+                                      "Antigo não significa defeituoso: atualizar só se houver motivo, e sempre pelo caminho oficial.", "muted", wrap=True))
+            for d in destaque: self.dr_lay.addWidget(self._dr_row(d))
+        grupos = {}
+        for d in rows: grupos.setdefault(d["class_label"], []).append(d)
+        for label in sorted(grupos):
+            hdr = QWidget(); hh = QHBoxLayout(hdr); hh.setContentsMargins(2, 6, 2, 0); hh.setSpacing(8)
+            hh.addWidget(lbl(label, bold=True, size=15))
+            cnt = QLabel(str(len(grupos[label]))); cnt.setObjectName("count"); hh.addWidget(cnt); hh.addStretch()
+            self.dr_lay.addWidget(hdr)
+            for d in grupos[label]: self.dr_lay.addWidget(self._dr_row(d))
+        self.dr_lay.addStretch()
+        QTimer.singleShot(60, self._refit_page)
+
+    def _dr_open_update(self):
+        ok, msg = M.open_windows_update()
+        if not ok: self.info(msg, "warn")
+
+    def _dr_open_vendor(self, key):
+        ok, msg = M.open_driver_vendor(key)
+        if not ok: self.info(msg, "warn")
+
+    # ---------------------------------------------------------- OTIMIZAR APPS
+    def _pg_appopt(self):
+        w, v = page_box()
+        v.addWidget(header("Otimizar apps", "Ações por aplicativo detectado: cache conhecido e configuração documentada, sempre com confirmação."))
+        info = cartao("info"); ih = QHBoxLayout(info); ih.setContentsMargins(14, 10, 14, 10); ih.setSpacing(10)
+        ih.addWidget(icon_label("shield", T["accent"], 18), 0, Qt.AlignTop)
+        ih.addWidget(lbl("Só entram apps de uma lista curta e conhecida. Cache limpo é só pasta de cache: login, mensagens, "
+                         "senhas, saves e projetos ficam intactos. Alteração de configuração guarda cópia de segurança antes "
+                         "e pode ser desfeita no mesmo cartão. Nada é executado sem clique.", "muted", wrap=True), 1)
+        v.addWidget(info)
+        self.ao_search = self._search_box("Buscar aplicativo…", self._ao_render); v.addWidget(self.ao_search)
+        bar = QWidget(); bh = QHBoxLayout(bar); bh.setContentsMargins(0, 0, 0, 0); bh.setSpacing(8)
+        self.ao_status = lbl("A lista é carregada ao abrir esta página.", "muted"); bh.addWidget(self.ao_status, 1)
+        self.ao_btn_refresh = btn("Atualizar lista", "ghost", lambda: self._load_appopt(True), "refresh")
+        bh.addWidget(self.ao_btn_refresh); v.addWidget(bar)
+        sa, lay = scroll_page(); self.ao_lay = lay; lay.addStretch(); v.addWidget(sa, 1); return w
+
+    def _load_appopt(self, force=False):
+        if self.ao_loading or (self.ao_loaded and not force): return
+        self.ao_loading = True; self.ao_status.setText("Procurando aplicativos conhecidos…")
+        self.ao_btn_refresh.setEnabled(False)
+        bg(lambda: M.detect_apps(cfg=self.cfg), self._on_appopt)
+
+    def _on_appopt(self, res):
+        self.ao_loading = False; self.ao_btn_refresh.setEnabled(True)
+        if isinstance(res, Exception):
+            self.ao_rows = []; self.ao_loaded = False
+            self.ao_status.setText("Não foi possível procurar os aplicativos.")
+            self._clear_layout(self.ao_lay)
+            self.ao_lay.addWidget(lbl(f"Motivo: {res}", "muted", wrap=True)); self.ao_lay.addStretch(); return
+        self.ao_rows = res; self.ao_loaded = True
+        self.ao_status.setText(f"{len(res)} aplicativo(s) da lista encontrado(s) neste PC." if res
+                               else "Nenhum aplicativo da lista foi encontrado neste PC.")
+        self._ao_render()
+
+    def _ao_card(self, app):
+        c = cartao(); v = QVBoxLayout(c); v.setContentsMargins(16, 14, 16, 12); v.setSpacing(8)
+        top = QHBoxLayout(); top.setSpacing(10)
+        top.addWidget(square_icon("gauge", T["tile"], 36, 18), 0, Qt.AlignTop)
+        mid = QVBoxLayout(); mid.setSpacing(2)
+        mid.addWidget(lbl(app["name"], bold=True, size=14, wrap=True))
+        mid.addWidget(lbl(app["desc"], "muted", wrap=True, size=12))
+        if app.get("running"):
+            mid.addWidget(lbl("Aplicativo aberto agora: parte do cache pode ficar em uso.", size=12, color=T["warn"], wrap=True))
+        top.addLayout(mid, 1); v.addLayout(top)
+        v.addStretch(); v.addWidget(vline())
+        acts = QHBoxLayout(); acts.setSpacing(8)
+        if app["cache_paths"]:
+            acts.addWidget(lbl(f"Cache: {M.fmt_size(app['cache_size'])}", bold=True, size=14))
+            acts.addStretch()
+            acts.addWidget(btn("Limpar cache", "ghost", lambda a=app: self._ao_clear_cache(a), "trash"))
+        else:
+            acts.addStretch()
+        if app.get("config"):
+            st = app.get("config_state") or {}
+            if st.get("applied"):
+                acts.addWidget(btn("Desfazer configuração", "ghost", lambda a=app: self._ao_undo_config(a), "history"))
+            elif st.get("value") is False:
+                acts.addWidget(lbl("Aceleração de hardware já desligada", "muted", size=12))
+            else:
+                b = btn(app["config"]["label"], "ghost", lambda a=app: self._ao_apply_config(a), "zap")
+                b.setToolTip(app["config"]["why"]); acts.addWidget(b)
+        if app.get("config_dir_path"):
+            acts.addWidget(btn("Abrir pasta de configurações", "ghost", lambda a=app: self._ao_open_dir(a), "file-text"))
+        v.addLayout(acts); return c
+
+    def _ao_render(self):
+        if not hasattr(self, "ao_lay"): return
+        q = norm(self.ao_search.text().strip()) if hasattr(self, "ao_search") else ""
+        rows = [a for a in self.ao_rows if not q or q in norm(f"{a['name']} {a['desc']}")]
+        self._clear_layout(self.ao_lay)
+        if self.ao_loaded and not rows:
+            self.ao_lay.addWidget(lbl("Nenhum aplicativo encontrado para a busca." if q else "Nenhum aplicativo da lista foi encontrado neste PC.", "muted", wrap=True))
+        if rows:
+            grid = FlowGrid(lambda w: 2 if w >= 760 else 1)
+            grid.set_items([self._ao_card(a) for a in rows])
+            self.ao_lay.addWidget(grid)
+        self.ao_lay.addStretch()
+        QTimer.singleShot(60, self._refit_page)
+
+    def _ao_clear_cache(self, app):
+        if self.ao_loading or self.busy: return
+        msg = (f"Limpar o cache do {app['name']}?\n\n"
+               f"Serão apagados os arquivos de {len(app['cache_paths'])} pasta(s) de cache conhecida(s), "
+               f"medidas em {M.fmt_size(app['cache_size'])}. Login, mensagens, senhas, saves e projetos ficam intactos.\n\n"
+               "O cache é recriado pelo aplicativo conforme o uso; a primeira abertura pode demorar um pouco mais.")
+        if app.get("running"):
+            msg += "\n\nO aplicativo está aberto: arquivos em uso serão mantidos."
+        if not self.ask(msg): return
+        self.ao_loading = True; self.ao_status.setText(f"Limpando o cache do {app['name']}…")
+        def done(res):
+            self.ao_loading = False; self.cfg = M.load_config()
+            if isinstance(res, Exception):
+                self.info(f"Não foi possível limpar o cache: {res}", "err"); self._load_appopt(force=True); return
+            txt = f"Cache do {app['name']}: {M.fmt_size(res['freed'])} liberados ({res['files']} arquivo(s))."
+            if res["locked"]: txt += f" {res['locked']} item(ns) em uso foram mantidos."
+            self.lbl_status.setText(txt); self._refresh_results(); self._load_appopt(force=True)
+        bg(lambda: M.clear_app_cache(app["key"], cfg=self.cfg), done)
+
+    def _ao_apply_config(self, app):
+        if self.ao_loading or self.busy: return
+        msg = (f"{app['config']['label']} no {app['name']}?\n\n{app['config']['why']}\n\n"
+               "Antes de alterar, uma cópia de segurança do arquivo de configuração é guardada, "
+               "e o desfazer fica disponível neste mesmo cartão. A alteração vale na próxima abertura do aplicativo, "
+               "que precisa estar fechado agora.")
+        if not self.ask(msg): return
+        self.ao_loading = True
+        def done(res):
+            self.ao_loading = False; self.cfg = M.load_config()
+            ok, txt = res if isinstance(res, tuple) else (False, str(res))
+            self.info(txt, "info" if ok else "warn"); self._load_appopt(force=True)
+        bg(lambda: M.apply_app_config(app["key"], cfg=self.cfg), done)
+
+    def _ao_undo_config(self, app):
+        if self.ao_loading or self.busy: return
+        if not self.ask(f"Desfazer a alteração de configuração do {app['name']}, restaurando a cópia de segurança?"): return
+        self.ao_loading = True
+        def done(res):
+            self.ao_loading = False; self.cfg = M.load_config()
+            ok, txt = res if isinstance(res, tuple) else (False, str(res))
+            self.info(txt, "info" if ok else "warn"); self._load_appopt(force=True)
+        bg(lambda: M.undo_app_config(app["key"], cfg=self.cfg), done)
+
+    def _ao_open_dir(self, app):
+        ok, msg = M.open_app_config_dir(app["key"])
+        if not ok: self.info(msg, "warn")
 
     # ---------------------------------------------------------- PROGRAMAS
     def set_apps_action(self, key):

@@ -72,7 +72,7 @@ def app_user_model_id():
 
 APP_NAME = "Shiro Boost"
 APP_TITLE = APP_NAME + (" (teste)" if DEV else "")
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 RISK_LEVELS = {       # nível: (nome, cor da bolinha, significado)
     "green": ("Tranquilo", "#22c55e", "Seguro: arquivos que o Windows recria ou ajuste fácil de reverter."),
     "yellow": ("Intermediário", "#eab308", "Tem efeito perceptível, demora ou altera configurações. Leia a descrição."),
@@ -3474,6 +3474,492 @@ def open_store_search(name):
         return True, ""
     except Exception as e:
         return False, f"Não foi possível abrir a Microsoft Store: {e}"
+
+
+# ---- Drivers: inventário somente leitura e caminhos oficiais ------------------
+# Esta área NUNCA baixa nem instala driver. Ela lista o que o Windows já tem
+# (nome, fabricante, versão, data, classe), destaca drivers antigos e classes
+# importantes, e oferece apenas dois caminhos seguros: o Windows Update e a
+# página oficial do fabricante detectado (só abre o navegador).
+DRIVER_VENDOR_SITES = {
+    "nvidia": ("NVIDIA", "https://www.nvidia.com/en-us/drivers/"),
+    "amd": ("AMD", "https://www.amd.com/en/support"),
+    "intel": ("Intel", "https://www.intel.com/content/www/us/en/download-center/home.html"),
+    "realtek": ("Realtek", "https://www.realtek.com/en/downloads"),
+}
+DRIVER_CLASS_LABELS = {
+    "DISPLAY": "Vídeo", "NET": "Rede", "MEDIA": "Áudio", "SYSTEM": "Sistema",
+    "HDC": "Armazenamento", "SCSIADAPTER": "Armazenamento", "DISKDRIVE": "Armazenamento",
+    "USB": "USB", "BLUETOOTH": "Bluetooth", "HIDCLASS": "Dispositivos de entrada",
+    "KEYBOARD": "Teclado", "MOUSE": "Mouse", "MONITOR": "Monitor", "PRINTER": "Impressora",
+    "IMAGE": "Imagem", "CAMERA": "Câmera", "BATTERY": "Bateria", "PROCESSOR": "Processador",
+    "FIRMWARE": "Firmware", "SECURITYDEVICES": "Segurança", "SOFTWARECOMPONENT": "Componente de software",
+}
+# Classes em que um driver antigo costuma merecer atenção primeiro.
+DRIVER_IMPORTANT_CLASSES = frozenset(("DISPLAY", "NET", "MEDIA", "SYSTEM", "HDC", "SCSIADAPTER", "DISKDRIVE"))
+DRIVER_OLD_DAYS = 730          # mais de 2 anos
+
+
+def driver_vendor_key(manufacturer, name=""):
+    """Fabricante conhecido a partir do texto do Windows, ou '' (sem chute)."""
+    txt = strip_accents(f"{manufacturer or ''} {name or ''}")
+    for key in DRIVER_VENDOR_SITES:
+        if key in txt:
+            return key
+    if "advanced micro devices" in txt:
+        return "amd"
+    return ""
+
+
+def _driver_date(value):
+    """Data do driver como date, aceitando os formatos que o PowerShell devolve."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            return dt.datetime.fromtimestamp(value / 1000 if value > 10_000_000_000 else value).date()
+        except (OverflowError, OSError, ValueError):
+            return None
+    txt = str(value).strip()
+    m = re.search(r"/Date\((-?\d+)", txt)
+    if m:
+        return _driver_date(int(m.group(1)))
+    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            return dt.datetime.strptime(txt[:19] if "T" in txt or " " in txt else txt[:10], fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def parse_driver_rows(raw, today=None):
+    """Normaliza o JSON do inventário: campos limpos, idade, destaque e fabricante."""
+    today = today or dt.date.today()
+    if isinstance(raw, dict):
+        raw = [raw]
+    out, seen = [], set()
+    for r in raw or []:
+        if not isinstance(r, dict):
+            continue
+        name = str(r.get("DeviceName") or r.get("Name") or "").strip()
+        if not name:
+            continue
+        maker = str(r.get("Manufacturer") or "").strip()
+        version = str(r.get("DriverVersion") or "").strip()
+        cls = str(r.get("DeviceClass") or r.get("Class") or "").strip().upper()
+        date = _driver_date(r.get("DriverDate"))
+        key = (name.lower(), maker.lower(), version, cls)
+        if key in seen:
+            continue
+        seen.add(key)
+        age = (today - date).days if date else None
+        vendor = driver_vendor_key(maker, name)
+        out.append({
+            "name": name, "manufacturer": maker, "version": version,
+            "date": date.strftime("%d/%m/%Y") if date else "",
+            "age_days": age, "old": bool(age is not None and age > DRIVER_OLD_DAYS),
+            "class": cls, "class_label": DRIVER_CLASS_LABELS.get(cls, cls.title() or "Outros"),
+            "important": cls in DRIVER_IMPORTANT_CLASSES,
+            "vendor": vendor,
+            "vendor_name": DRIVER_VENDOR_SITES[vendor][0] if vendor else "",
+        })
+    out.sort(key=lambda d: (not d["important"], not d["old"], d["class_label"], d["name"].lower()))
+    return out
+
+
+PS_DRIVERS = (
+    "$ErrorActionPreference='SilentlyContinue'; "
+    "$rows = Get-CimInstance Win32_PnPSignedDriver | "
+    "Where-Object { $_.DeviceName } | "
+    "Select-Object DeviceName, Manufacturer, DriverVersion, DriverDate, DeviceClass; "
+    "ConvertTo-Json -InputObject @($rows) -Compress")
+
+
+def list_drivers():
+    """Inventário de drivers assinados (somente leitura), para a interface em segundo plano."""
+    return parse_driver_rows(run_ps_json(PS_DRIVERS, timeout=120))
+
+
+def open_windows_update():
+    """Abre a tela do Windows Update nas Configurações. Devolve (True, '') ou (False, motivo)."""
+    try:
+        os.startfile("ms-settings:windowsupdate")
+        return True, ""
+    except Exception as e:
+        return False, f"Não foi possível abrir o Windows Update: {e}"
+
+
+def open_driver_vendor(key):
+    """Abre a página oficial do fabricante. Só chaves do catálogo interno são aceitas."""
+    site = DRIVER_VENDOR_SITES.get(str(key or ""))
+    if not site:
+        return False, "Fabricante fora da lista de páginas oficiais."
+    try:
+        os.startfile(site[1])
+        return True, ""
+    except Exception as e:
+        return False, f"Não foi possível abrir a página do fabricante: {e}"
+
+
+# ---- Otimizar apps: catálogo curado, cache conhecido e config com backup -----
+# Só apps conhecidos, só pastas de cache conhecidas e seguras (nunca dados do
+# usuário, login ou saves) e só configurações documentadas em arquivo JSON, com
+# cópia de segurança antes de alterar e desfazer restaurando a cópia. Quando não
+# há ação segura e documentada, a oferta é apenas cache e/ou abrir a pasta de
+# configurações do app. Nada roda sem clique e confirmação na interface.
+# Caminhos são relativos a raízes conhecidas: APPDATA, LOCALAPPDATA,
+# PROGRAMFILES e PROGRAMFILES86. "*" casa um nível (perfis de navegador etc.).
+APP_OPT_CATALOG = (
+    {"key": "discord", "name": "Discord", "image": "Discord.exe",
+     "desc": "Comunicação por voz e texto. Cache de imagens e código; a aceleração de hardware pode ser desligada com backup da configuração.",
+     "detect": (("APPDATA", "discord"), ("LOCALAPPDATA", "Discord")),
+     "uninstall": ("discord",),
+     "cache": (("APPDATA", "discord", "Cache"), ("APPDATA", "discord", "Code Cache"),
+               ("APPDATA", "discord", "GPUCache")),
+     "config": {"path": ("APPDATA", "discord", "settings.json"), "keys": ("hardwareAcceleration",),
+                "label": "Desativar aceleração de hardware",
+                "why": "Em alguns PCs a aceleração de hardware do Discord causa travamentos e uso alto de GPU. Desligar pode deixar a interface um pouco menos fluida."},
+     "config_dir": ("APPDATA", "discord")},
+    {"key": "steam", "name": "Steam", "image": "steam.exe",
+     "desc": "Loja e biblioteca de jogos. Só o cache do navegador interno; jogos instalados e saves ficam intactos.",
+     "detect": (("LOCALAPPDATA", "Steam"), ("PROGRAMFILES86", "Steam"), ("PROGRAMFILES", "Steam")),
+     "uninstall": ("steam",),
+     "cache": (("LOCALAPPDATA", "Steam", "htmlcache"),),
+     "config": None,
+     "config_dir": ("PROGRAMFILES86", "Steam", "config")},
+    {"key": "spotify", "name": "Spotify", "image": "Spotify.exe",
+     "desc": "Música por streaming. Cache de reprodução; músicas baixadas para ouvir offline ficam intactas.",
+     "detect": (("APPDATA", "Spotify"), ("LOCALAPPDATA", "Spotify")),
+     "uninstall": ("spotify",),
+     "cache": (("LOCALAPPDATA", "Spotify", "Data"),
+               ("LOCALAPPDATA", "Packages", "SpotifyAB.SpotifyMusic_*", "LocalCache", "Spotify", "Data")),
+     "config": None,
+     "config_dir": ("APPDATA", "Spotify")},
+    {"key": "chrome", "name": "Google Chrome", "image": "chrome.exe",
+     "desc": "Navegador. Cache de páginas, código e GPU de todos os perfis; senhas, histórico e favoritos ficam intactos.",
+     "detect": (("LOCALAPPDATA", "Google", "Chrome", "User Data"),),
+     "uninstall": ("google chrome",),
+     "cache": (("LOCALAPPDATA", "Google", "Chrome", "User Data", "*", "Cache", "Cache_Data"),
+               ("LOCALAPPDATA", "Google", "Chrome", "User Data", "*", "Code Cache"),
+               ("LOCALAPPDATA", "Google", "Chrome", "User Data", "*", "GPUCache")),
+     "config": {"path": ("LOCALAPPDATA", "Google", "Chrome", "User Data", "Local State"),
+                "keys": ("hardware_acceleration_mode", "enabled"),
+                "label": "Desativar aceleração de hardware",
+                "why": "Em alguns PCs a aceleração de hardware do Chrome causa travamentos de vídeo. Desligar pode aumentar o uso de CPU em páginas pesadas."},
+     "config_dir": ("LOCALAPPDATA", "Google", "Chrome", "User Data")},
+    {"key": "edge", "name": "Microsoft Edge", "image": "msedge.exe",
+     "desc": "Navegador. Cache de páginas, código e GPU de todos os perfis; senhas, histórico e favoritos ficam intactos.",
+     "detect": (("LOCALAPPDATA", "Microsoft", "Edge", "User Data"),),
+     "uninstall": ("microsoft edge",),
+     "cache": (("LOCALAPPDATA", "Microsoft", "Edge", "User Data", "*", "Cache", "Cache_Data"),
+               ("LOCALAPPDATA", "Microsoft", "Edge", "User Data", "*", "Code Cache"),
+               ("LOCALAPPDATA", "Microsoft", "Edge", "User Data", "*", "GPUCache")),
+     "config": {"path": ("LOCALAPPDATA", "Microsoft", "Edge", "User Data", "Local State"),
+                "keys": ("hardware_acceleration_mode", "enabled"),
+                "label": "Desativar aceleração de hardware",
+                "why": "Em alguns PCs a aceleração de hardware do Edge causa travamentos de vídeo. Desligar pode aumentar o uso de CPU em páginas pesadas."},
+     "config_dir": ("LOCALAPPDATA", "Microsoft", "Edge", "User Data")},
+    {"key": "firefox", "name": "Mozilla Firefox", "image": "firefox.exe",
+     "desc": "Navegador. Cache de páginas dos perfis; senhas, histórico e favoritos ficam intactos.",
+     "detect": (("APPDATA", "Mozilla", "Firefox", "Profiles"), ("LOCALAPPDATA", "Mozilla", "Firefox")),
+     "uninstall": ("mozilla firefox",),
+     "cache": (("LOCALAPPDATA", "Mozilla", "Firefox", "Profiles", "*", "cache2"),
+               ("APPDATA", "Mozilla", "Firefox", "Profiles", "*", "cache2")),
+     "config": None,
+     "config_dir": ("APPDATA", "Mozilla", "Firefox", "Profiles")},
+    {"key": "obs", "name": "OBS Studio", "image": "obs64.exe",
+     "desc": "Gravação e transmissão. Sem limpeza automática segura conhecida: a oferta é abrir a pasta de configurações.",
+     "detect": (("APPDATA", "obs-studio"), ("PROGRAMFILES", "obs-studio")),
+     "uninstall": ("obs studio",),
+     "cache": (),
+     "config": None,
+     "config_dir": ("APPDATA", "obs-studio")},
+    {"key": "vscode", "name": "Visual Studio Code", "image": "Code.exe",
+     "desc": "Editor de código. Cache da interface e de extensões compiladas; configurações, extensões e projetos ficam intactos.",
+     "detect": (("APPDATA", "Code"), ("LOCALAPPDATA", "Programs", "Microsoft VS Code")),
+     "uninstall": ("visual studio code",),
+     "cache": (("APPDATA", "Code", "Cache"), ("APPDATA", "Code", "CachedData"),
+               ("APPDATA", "Code", "Code Cache"), ("APPDATA", "Code", "GPUCache")),
+     "config": None,
+     "config_dir": ("APPDATA", "Code", "User")},
+)
+APP_OPT_BY_KEY = {a["key"]: a for a in APP_OPT_CATALOG}
+
+
+def _app_roots(roots=None):
+    base = {"APPDATA": APPDATA, "LOCALAPPDATA": LOCALAPPDATA,
+            "PROGRAMFILES": env("ProgramFiles", r"C:\Program Files"),
+            "PROGRAMFILES86": env("ProgramFiles(x86)", r"C:\Program Files (x86)")}
+    if roots:
+        base.update({k: v for k, v in roots.items() if v})
+    return base
+
+
+def _app_expand(spec, roots):
+    """Expande um caminho do catálogo (raiz + partes, com * de um nível) para pastas reais."""
+    if not spec:
+        return []
+    root = roots.get(spec[0]) or ""
+    if not root:
+        return []
+    pattern = P(root, *spec[1:])
+    return sorted(p for p in glob.glob(pattern) if os.path.isdir(p))
+
+
+def _app_file(spec, roots):
+    if not spec:
+        return ""
+    root = roots.get(spec[0]) or ""
+    return os.path.join(root, *spec[1:]) if root else ""
+
+
+def _uninstall_names():
+    """Nomes de programas instalados (somente leitura do registro de desinstalação)."""
+    names = []
+    try:
+        import winreg
+    except Exception:
+        return names
+    keys = ((winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"))
+    for hive, path in keys:
+        try:
+            with winreg.OpenKey(hive, path, 0, winreg.KEY_READ) as k:
+                i = 0
+                while True:
+                    try:
+                        sub = winreg.EnumKey(k, i)
+                    except OSError:
+                        break
+                    i += 1
+                    try:
+                        with winreg.OpenKey(k, sub) as sk:
+                            names.append(str(winreg.QueryValueEx(sk, "DisplayName")[0]))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return names
+
+
+def _process_running_simple(image):
+    """True/False se o processo está aberto; None quando não foi possível conferir."""
+    if not IS_WIN or not image:
+        return None
+    try:
+        r = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {image}"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           creationflags=CREATE_NO_WINDOW, timeout=15)
+        return image.lower() in r.stdout.decode("utf-8", "replace").lower()
+    except Exception:
+        return None
+
+
+def app_cache_paths(key, roots=None):
+    """Pastas de cache existentes do app, só as do catálogo. Chave fora do catálogo: lista vazia."""
+    app = APP_OPT_BY_KEY.get(str(key or ""))
+    if not app:
+        return []
+    roots = _app_roots(roots)
+    out = []
+    for spec in app["cache"]:
+        for p in _app_expand(spec, roots):
+            if p not in out and not is_reparse_path(p):
+                out.append(p)
+    return out
+
+
+def app_config_state(key, roots=None, cfg=None):
+    """Estado da configuração documentada do app: valor atual, backup e registro."""
+    app = APP_OPT_BY_KEY.get(str(key or ""))
+    if not app or not app.get("config"):
+        return None
+    cfg = load_config() if cfg is None else cfg
+    path = _app_file(app["config"]["path"], _app_roots(roots))
+    backup = path + ".shiroboost.bak" if path else ""
+    value = None
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        node = data
+        for k in app["config"]["keys"]:
+            node = node.get(k) if isinstance(node, dict) else None
+        value = node if isinstance(node, bool) else None
+    except Exception:
+        value = None
+    rec = (cfg.get("app_optimize") or {}).get(app["key"]) if isinstance(cfg, dict) else None
+    return {"path": path, "backup": backup, "value": value,
+            "has_backup": bool(backup and os.path.isfile(backup)),
+            "applied": bool(isinstance(rec, dict) and rec.get("config_backup"))}
+
+
+def detect_apps(roots=None, uninstall_names=None, cfg=None):
+    """Apps do catálogo encontrados neste PC, com tamanho de cache e ações disponíveis."""
+    roots = _app_roots(roots)
+    names = _uninstall_names() if uninstall_names is None else list(uninstall_names)
+    names_low = [strip_accents(n) for n in names]
+    out = []
+    for app in APP_OPT_CATALOG:
+        by_folder = any(_app_expand(spec, roots) for spec in app["detect"])
+        by_reg = any(any(u in n for u in app["uninstall"]) for n in names_low)
+        if not (by_folder or by_reg):
+            continue
+        paths = app_cache_paths(app["key"], roots)
+        size = sum(dir_size(p) for p in paths)
+        cfg_state = app_config_state(app["key"], roots, cfg)
+        config_dir = ""
+        for p in _app_expand(app["config_dir"], roots):
+            config_dir = p
+            break
+        out.append({**app, "cache_paths": paths, "cache_size": size,
+                    "config_state": cfg_state, "config_dir_path": config_dir,
+                    "running": _process_running_simple(app["image"])})
+    return out
+
+
+def _record_app_cache(key, freed, files, cfg):
+    rows = cfg.get("app_cache_history") if isinstance(cfg, dict) else None
+    rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    rows.append({"app": key, "at": dt.datetime.now().strftime("%d/%m/%Y %H:%M"),
+                 "freed": int(freed), "files": int(files)})
+    cfg["app_cache_history"] = rows[-20:]
+    save_config(cfg)
+
+
+def clear_app_cache(key, roots=None, cfg=None, paths=None):
+    """Limpa só as pastas de cache do catálogo do app. Caminho fora do catálogo é recusado.
+
+    Devolve dict com freed/files/errors/running. O conteúdo das pastas é apagado;
+    as pastas em si ficam, e atalhos/junções nunca são seguidos."""
+    app = APP_OPT_BY_KEY.get(str(key or ""))
+    if not app:
+        raise ValueError(f"app fora do catálogo: {key}")
+    cfg = load_config() if cfg is None else cfg
+    allowed = app_cache_paths(app["key"], roots)
+    allowed_norm = {_norm(p) for p in allowed}
+    targets = allowed if paths is None else list(paths)
+    for p in targets:
+        if _norm(p) not in allowed_norm:
+            raise ValueError(f"caminho de cache fora do catálogo: {p}")
+    st = Stats()
+    cancel = threading.Event()
+    for p in targets:
+        clean_dir(p, st, False, None, cancel)
+    if st.files or st.bytes:
+        _record_app_cache(app["key"], st.bytes, st.files, cfg)
+    return {"freed": st.bytes, "files": st.files, "locked": st.locked,
+            "errors": list(st.errors), "running": _process_running_simple(app["image"])}
+
+
+def apply_app_config(key, roots=None, cfg=None):
+    """Desliga a configuração documentada do app, com backup antes. Devolve (ok, mensagem).
+
+    Recusa se o app estiver aberto (ele reescreveria o arquivo ao fechar), se o
+    arquivo não existir ou se o conteúdo não for JSON válido."""
+    app = APP_OPT_BY_KEY.get(str(key or ""))
+    if not app or not app.get("config"):
+        return False, "Este app não tem configuração automática conhecida."
+    cfg = load_config() if cfg is None else cfg
+    if _process_running_simple(app["image"]):
+        return False, f"Feche o {app['name']} antes: com o app aberto, a alteração seria desfeita ao fechar."
+    state = app_config_state(app["key"], roots, cfg)
+    path, backup = state["path"], state["backup"]
+    if not path or not os.path.isfile(path):
+        return False, "Arquivo de configuração não encontrado."
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return False, "O arquivo de configuração não pôde ser lido como JSON; nada foi alterado."
+    if not isinstance(data, dict):
+        return False, "O arquivo de configuração tem formato inesperado; nada foi alterado."
+    try:
+        if not os.path.isfile(backup):
+            shutil.copyfile(path, backup)
+        node = data
+        for k in app["config"]["keys"][:-1]:
+            if not isinstance(node.get(k), dict):
+                node[k] = {}
+            node = node[k]
+        previous = node.get(app["config"]["keys"][-1])
+        node[app["config"]["keys"][-1]] = False
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except OSError as e:
+        return False, f"Não foi possível alterar a configuração: {e}"
+    records = cfg.get("app_optimize") if isinstance(cfg.get("app_optimize"), dict) else {}
+    records[app["key"]] = {"config_backup": backup, "config_path": path,
+                           "previous": previous if isinstance(previous, bool) else None,
+                           "applied_at": dt.datetime.now().strftime("%d/%m/%Y %H:%M")}
+    cfg["app_optimize"] = records
+    save_config(cfg)
+    return True, f"{app['config']['label']}: feito, com cópia de segurança guardada. Vale na próxima abertura do app."
+
+
+def undo_app_config(key, roots=None, cfg=None):
+    """Desfaz a configuração do app restaurando a cópia de segurança. Devolve (ok, mensagem)."""
+    app = APP_OPT_BY_KEY.get(str(key or ""))
+    if not app or not app.get("config"):
+        return False, "Este app não tem configuração automática conhecida."
+    cfg = load_config() if cfg is None else cfg
+    if _process_running_simple(app["image"]):
+        return False, f"Feche o {app['name']} antes de desfazer."
+    state = app_config_state(app["key"], roots, cfg)
+    path, backup = state["path"], state["backup"]
+    if not backup or not os.path.isfile(backup):
+        return False, "Cópia de segurança não encontrada; nada foi alterado."
+    try:
+        shutil.copyfile(backup, path)
+    except OSError as e:
+        return False, f"Não foi possível restaurar a configuração: {e}"
+    records = cfg.get("app_optimize") if isinstance(cfg.get("app_optimize"), dict) else {}
+    records.pop(app["key"], None)
+    cfg["app_optimize"] = records
+    save_config(cfg)
+    return True, "Configuração restaurada a partir da cópia de segurança."
+
+
+def open_app_config_dir(key, roots=None):
+    """Abre a pasta de configurações do app (só a do catálogo). Devolve (ok, mensagem)."""
+    app = APP_OPT_BY_KEY.get(str(key or ""))
+    if not app:
+        return False, "App fora do catálogo."
+    for p in _app_expand(app["config_dir"], _app_roots(roots)):
+        try:
+            os.startfile(p)
+            return True, ""
+        except Exception as e:
+            return False, f"Não foi possível abrir a pasta: {e}"
+    return False, "Pasta de configurações não encontrada."
+
+
+# ---- Resultados medidos: só números já registrados, sem estimativa inventada --
+def measured_results(cfg=None):
+    """Resumo honesto do que já foi feito e registrado: limpeza, debloat,
+    inicialização e cache de apps. Sem registro, os números são zero."""
+    cfg = load_config() if cfg is None else cfg
+    hist = list_clean_history(cfg)
+    cache_rows = cfg.get("app_cache_history") if isinstance(cfg, dict) else None
+    cache_rows = [r for r in cache_rows if isinstance(r, dict)] if isinstance(cache_rows, list) else []
+    def _int(v):
+        try:
+            return max(0, int(v or 0))
+        except (TypeError, ValueError):
+            return 0
+    return {
+        "clean_freed": sum(r["freed"] for r in hist),
+        "clean_runs": len(hist),
+        "clean_last": hist[-1]["at"] if hist else "",
+        "debloat_removed": len(list_removed_debloat(cfg)),
+        "startup_removed": len(list_removed_startup(cfg)),
+        "app_cache_freed": sum(_int(r.get("freed")) for r in cache_rows),
+        "app_cache_runs": len(cache_rows),
+        "app_config_applied": len(cfg.get("app_optimize") or {}) if isinstance(cfg, dict) else 0,
+    }
+
 
 # ---- Atualização do próprio app (Releases do repositório oficial) -------------
 # Consulta somente a release mais recente do repositório oficial. Nada é baixado ou

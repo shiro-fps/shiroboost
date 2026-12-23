@@ -4,12 +4,18 @@ Aplicativo para Windows que reúne, em uma interface única, otimizações, manu
 
 > **Aviso importante:** o Shiro Boost altera configurações do Windows e precisa ser executado como administrador. Leia a descrição e o risco de cada opção antes de aplicar. Antes de usar opções com risco, crie um **ponto de restauração** (o botão fica sempre no topo do app). Use por sua conta e risco.
 
+## Como é o app
+
+![Página Limpeza do Shiro Boost](docs/limpeza.png)
+
 ## O que o app faz
 
-- **Painel**: visão geral do sistema, saúde dos discos (vida útil restante) e estado das otimizações.
+- **Painel**: visão geral do sistema, saúde dos discos (vida útil restante), estado das otimizações e resultados medidos (espaço liberado, apps removidos e demais registros reais do uso do app).
 - **Otimizações**: mais de 30 ajustes do Windows, com filtros por categoria. O estado de cada ajuste é lido do Windows, então o app mostra o que já está aplicado. Cada ajuste pode ser revertido.
 - **Limpeza**: área própria com o tamanho encontrado em cada item (medido sem apagar nada), seleção por categoria e histórico das limpezas realizadas, com o espaço liberado em cada uma.
 - **Debloat**: remoção manual de apps pré-instalados de uma lista curta e conhecida, separados em "Seguro remover" e "Opcional". Nada vem marcado, a remoção vale só para o usuário atual e os apps removidos ficam registrados, com atalho para reinstalar pela Microsoft Store.
+- **Drivers**: inventário dos drivers instalados com versão e data, destaque para os mais antigos das classes importantes e atalhos oficiais de atualização (Windows Update e página do fabricante). Nenhum driver é baixado ou instalado pelo app.
+- **Otimizar apps**: detecção de apps conhecidos (Discord, Steam, Spotify, navegadores, OBS, VS Code) com limpeza de cache medida e, onde há configuração documentada, ajuste de aceleração de hardware com backup e desfazer.
 - **Manutenção**: reparo do sistema, antivírus, disco, memória, rede e atualizações.
 - **Inicialização**: liga e desliga os programas e tarefas que abrem junto com o Windows. Programas também podem ser removidos da inicialização (só a entrada é apagada, o programa continua instalado) e restaurados depois na seção Removidos.
 - **Restauração**: cria e lista pontos de restauração.
@@ -40,7 +46,7 @@ O Shiro Boost verifica discretamente, ao abrir, se há uma versão mais nova nas
 
 Baixe o `ShiroBoost_Setup.exe` mais recente na página de **[Releases](../../releases)** e execute. Não é preciso instalar Python nem outras dependências.
 
-> O instalador não é assinado digitalmente, então o Windows pode exibir o aviso de "editor desconhecido". Baixe sempre pela página oficial de Releases deste repositório.
+> O instalador não é assinado digitalmente, então o Windows pode exibir o aviso de "editor desconhecido". O projeto é gratuito e todo o código-fonte está neste repositório, disponível para conferência e inspeção de qualquer pessoa. Baixe sempre pela página oficial de Releases deste repositório.
 
 ## Gerar a partir do código
 
