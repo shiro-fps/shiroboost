@@ -72,7 +72,7 @@ def app_user_model_id():
 
 APP_NAME = "Shiro Boost"
 APP_TITLE = APP_NAME + (" (teste)" if DEV else "")
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 RISK_LEVELS = {       # nível: (nome, cor da bolinha, significado)
     "green": ("Tranquilo", "#22c55e", "Seguro: arquivos que o Windows recria ou ajuste fácil de reverter."),
     "yellow": ("Intermediário", "#eab308", "Tem efeito perceptível, demora ou altera configurações. Leia a descrição."),
@@ -3601,6 +3601,49 @@ def open_driver_vendor(key):
         return False, f"Não foi possível abrir a página do fabricante: {e}"
 
 
+# ---- Feedback: relato de bug / sugestão via GitHub Issues ------------------
+# Nada é enviado pelo app: monta-se apenas o endereço da página de nova issue
+# do repositório oficial, já preenchida, para revisão e envio manual no
+# navegador. Informações do sistema só entram se a opção estiver marcada.
+FEEDBACK_REPO = "https://github.com/shiro-fps/shiroboost"
+FEEDBACK_KINDS = {"bug": ("[Bug] ", "bug"), "sugestao": ("[Sugestão] ", "enhancement")}
+
+
+def feedback_url(kind, title, description, include_system=True):
+    """Endereço de nova issue preenchida. Devolve (url, '') ou ('', motivo)."""
+    kind = str(kind or "").strip().lower()
+    if kind not in FEEDBACK_KINDS:
+        return "", "Tipo de relato inválido."
+    title = " ".join(str(title or "").split())[:120]
+    description = str(description or "").strip()[:4000]
+    if not title:
+        return "", "Informe um título curto para o relato."
+    if not description:
+        return "", "Descreva o problema ou a sugestão."
+    prefix, label = FEEDBACK_KINDS[kind]
+    body = description
+    if include_system:
+        body += ("\n\n---\n"
+                 f"- Shiro Boost: v{APP_VERSION}\n"
+                 f"- Sistema: {platform.platform()}\n"
+                 f"- Modo: {'administrador' if IS_ADMIN else 'modo limitado'}")
+    query = urllib.parse.urlencode(
+        {"title": prefix + title, "body": body, "labels": label})
+    return f"{FEEDBACK_REPO}/issues/new?{query}", ""
+
+
+def open_feedback(kind, title, description, include_system=True):
+    """Abre a página de nova issue no navegador. O envio é manual, no site."""
+    url, erro = feedback_url(kind, title, description, include_system)
+    if erro:
+        return False, erro
+    try:
+        os.startfile(url)
+        return True, ""
+    except Exception as e:
+        return False, f"Não foi possível abrir o navegador: {e}"
+
+
 # ---- Otimizar apps: catálogo curado, cache conhecido e config com backup -----
 # Só apps conhecidos, só pastas de cache conhecidas e seguras (nunca dados do
 # usuário, login ou saves) e só configurações documentadas em arquivo JSON, com
@@ -4735,6 +4778,608 @@ def build_report(results, dry, free0, free1, reboot, secs, log_path, tag=""):
                 L.append("             · " + l)
     L += ["", "Log completo: " + log_path]
     return "\n".join(L) + "\n"
+
+
+# ---- Novidades da versão, alertas e configurações (1.5.0) -------------------
+WHATS_NEW = {
+    "1.5.0": [
+        "Nova aba Bugs e sugestões para relatar problemas e enviar ideias.",
+        "Aviso quando um disco está quase cheio.",
+        "Busca global por páginas, ajustes e tarefas.",
+        "Diagnóstico de gargalos com leitura de CPU, memória, disco e inicialização.",
+        "Lista de arquivos grandes e possíveis duplicados, sem apagar nada.",
+        "Exportar e importar configurações em arquivo JSON.",
+        "Aviso quando a saúde de um disco piora em relação ao registro anterior.",
+    ],
+}
+
+# Sinais de que já houve uso em versão anterior (para não mostrar "o que mudou"
+# numa instalação nova, mas mostrar para quem atualizou de uma versão sem o registro).
+_PRIOR_USE_KEYS = ("clean_history", "profiles", "debloat_removed", "app_optimize",
+                   "startup_removed", "app_cache_history", "services_changed", "choices",
+                   "iso", "last_auto", "notify")
+
+
+def _has_prior_use(cfg):
+    if not isinstance(cfg, dict):
+        return False
+    for k in _PRIOR_USE_KEYS:
+        if k not in cfg:
+            continue
+        v = cfg[k]
+        # "notify" pode estar desligado (False) e ainda assim é sinal de uso anterior.
+        if k == "notify" or v:
+            return True
+    return False
+
+
+def whats_new_pending(cfg, current=APP_VERSION):
+    """(mostrar, versão, itens) do resumo "o que mudou" da versão atual.
+
+    Mostra quando a última versão vista é anterior à atual. Sem registro de
+    versão vista, mostra só se houver sinais de uso anterior (atualização de
+    versão antiga); instalação nova, sem sinais, não mostra. Registro ilegível
+    é tratado como uso anterior, para o resumo aparecer uma vez e ser regravado.
+    """
+    items = list(WHATS_NEW.get(current) or [])
+    if not items:
+        return False, current, []
+    cfg = cfg if isinstance(cfg, dict) else {}
+    seen = cfg.get("last_seen_version")
+    if seen == current:
+        return False, current, items
+    if seen:
+        a, b = parse_version(seen), parse_version(current)
+        if a and b:
+            return a < b, current, items
+        return True, current, items
+    return _has_prior_use(cfg), current, items
+
+
+def mark_whats_new_seen(cfg, current=APP_VERSION):
+    """Registra a versão atual como vista, grava a configuração e devolve o cfg."""
+    cfg = cfg if isinstance(cfg, dict) else {}
+    cfg["last_seen_version"] = current
+    save_config(cfg)
+    return cfg
+
+
+def low_disk_alerts(vols=None):
+    """Unidades fixas quase cheias, da pior para a menos grave.
+
+    Cada item: {letter, total, free, pct_free, level}. level é "bad" com menos
+    de 5% livres ou menos de 10 GB livres, e "warn" com menos de 10% livres ou
+    menos de 20 GB livres. Sem vols, coleta das unidades fixas; vols aceita
+    tuplas (letter, total, free) ou dicts {letter, total, free} (para teste).
+    """
+    gb = 1024 ** 3
+    if vols is None:
+        vols = []
+        for letter in fixed_drives():
+            try:
+                u = shutil.disk_usage(f"{letter}:\\")
+                vols.append((letter, u.total, u.free))
+            except OSError:
+                continue
+    out = []
+    for v in vols or []:
+        if isinstance(v, dict):
+            letter, total, free = v.get("letter"), _num(v.get("total")), _num(v.get("free"))
+        else:
+            try:
+                letter, total, free = v[0], _num(v[1]), _num(v[2])
+            except (TypeError, IndexError):
+                continue
+        if not total or total <= 0 or free is None or free < 0:
+            continue
+        pct_free = free * 100.0 / total
+        if pct_free < 5 or free < 10 * gb:
+            level = "bad"
+        elif pct_free < 10 or free < 20 * gb:
+            level = "warn"
+        else:
+            continue
+        out.append({"letter": str(letter or "").strip().rstrip(":").upper(),
+                    "total": int(total), "free": int(free),
+                    "pct_free": round(pct_free, 1), "level": level})
+    out.sort(key=lambda a: (0 if a["level"] == "bad" else 1, a["pct_free"], a["free"]))
+    return out
+
+
+# Chaves de configuração conhecidas do app (motor + interface). Na importação,
+# qualquer outra chave é descartada; arquivo sem nenhuma chave conhecida é recusado.
+KNOWN_CONFIG_KEYS = frozenset((
+    "app_cache_history", "app_optimize", "choices", "clean_history", "debloat_removed",
+    "iso", "last_auto", "notify", "profiles", "services_changed", "startup_removed",
+    "last_seen_version", "disk_health_state",
+))
+_CONFIG_MAX_BYTES = 5 * 1024 * 1024
+
+
+def export_config(path, cfg=None):
+    """Exporta a configuração para um arquivo JSON. Devolve (ok, mensagem).
+
+    A escrita é atômica (temporário na mesma pasta + troca), como em save_config.
+    """
+    cfg = load_config() if cfg is None else cfg
+    if not isinstance(cfg, dict):
+        return False, "Não há configuração válida para exportar."
+    tmp = str(path) + ".tmp"
+    try:
+        pasta = os.path.dirname(os.path.abspath(str(path)))
+        os.makedirs(pasta, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except (OSError, TypeError, ValueError) as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False, f"Não foi possível exportar as configurações: {e}"
+    return True, f"Configurações exportadas para {path}."
+
+
+def _json_value_ok(v, depth=0):
+    """True se o valor é um tipo JSON simples (sem NaN/Infinito nem aninhamento absurdo)."""
+    if v is None or isinstance(v, (bool, str)):
+        return True
+    if isinstance(v, int):
+        return True
+    if isinstance(v, float):
+        return v == v and v not in (float("inf"), float("-inf"))
+    if depth > 20:
+        return False
+    if isinstance(v, list):
+        return all(_json_value_ok(x, depth + 1) for x in v)
+    if isinstance(v, dict):
+        return all(isinstance(k, str) and _json_value_ok(x, depth + 1) for k, x in v.items())
+    return False
+
+
+def import_config(path):
+    """Importa configurações de um arquivo JSON. Devolve (ok, mensagem, novo_cfg ou None).
+
+    Valida existência, tamanho (máx. 5 MB), JSON em formato de objeto e tipos
+    JSON. Só chaves conhecidas do app são mantidas; chaves desconhecidas são
+    descartadas em silêncio, e arquivo sem nenhuma chave conhecida é recusado.
+    Arquivo inválido não toca na configuração atual. Antes de gravar, a
+    configuração atual é copiada para CONFIG_PATH + ".bak".
+    """
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return False, f"O arquivo não existe: {path}", None
+    if size > _CONFIG_MAX_BYTES:
+        return False, "O arquivo é maior que 5 MB e não foi importado.", None
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        return False, f"Não foi possível ler o arquivo de configurações: {e}", None
+    if not isinstance(data, dict):
+        return False, "O arquivo não contém um objeto de configurações válido.", None
+    novo = {k: v for k, v in data.items() if k in KNOWN_CONFIG_KEYS}
+    if not novo:
+        return False, "O arquivo não contém nenhuma configuração conhecida do app.", None
+    if not all(_json_value_ok(v) for v in novo.values()):
+        return False, "O arquivo contém valores em formato não aceito.", None
+    backup = CONFIG_PATH + ".bak"
+    tinha_backup = False
+    if os.path.exists(CONFIG_PATH):
+        try:
+            shutil.copy2(CONFIG_PATH, backup)
+            tinha_backup = True
+        except OSError as e:
+            return False, f"Não foi possível guardar a cópia da configuração atual: {e}", None
+    if not save_config(novo):
+        if tinha_backup:
+            try:
+                shutil.copy2(backup, CONFIG_PATH)
+            except OSError:
+                pass
+        return False, "Não foi possível gravar a configuração importada.", None
+    return True, "Configurações importadas. A configuração anterior ficou guardada em cópia de segurança.", novo
+
+
+# ---- Busca global -------------------------------------------------------------
+SEARCH_PAGES = [
+    ("painel", "Painel", "Visão geral do sistema, hardware, espaço livre e saúde dos discos"),
+    ("otim", "Otimizações", "Ajustes de desempenho, energia, rede, privacidade e aparência"),
+    ("limpeza", "Limpeza", "Arquivos temporários, caches e espaço recuperável"),
+    ("debloat", "Debloat", "Remoção de programas pré-instalados do Windows"),
+    ("drivers", "Drivers", "Drivers instalados, datas e páginas oficiais dos fabricantes"),
+    ("appopt", "Otimizar apps", "Cache e configurações de programas conhecidos"),
+    ("diag", "Diagnóstico", "Gargalos de CPU, memória, disco do sistema e inicialização"),
+    ("arquivos", "Arquivos grandes", "Arquivos grandes e possíveis duplicados, sem apagar nada"),
+    ("manut", "Manutenção", "Verificação, reparo e tarefas de manutenção do Windows"),
+    ("inic", "Inicialização", "Programas e serviços que iniciam com o Windows"),
+    ("rest", "Restauração", "Pontos de restauração do sistema"),
+    ("apps", "Programas", "Instalação e atualização de programas pelo winget"),
+    ("tools", "Ferramentas", "Ferramentas do Windows e utilitários rápidos"),
+    ("logs", "Relatório e logs", "Relatórios, histórico de limpezas e registros das execuções"),
+    ("feedback", "Bugs e sugestões", "Relato de problemas e envio de sugestões"),
+    ("config", "Configurações", "Perfis, avisos, exportar e importar configurações"),
+    ("agenda", "Agendamentos", "Manutenção agendada em dias e horários definidos"),
+]
+
+
+def search_app(query, limit=12):
+    """Busca global sem acento/caixa em páginas, ajustes e tarefas.
+
+    Devolve [{title, sub, page, key, kind}], kind "page" | "tweak" | "task".
+    Todos os termos da busca precisam casar no título ou na descrição; itens
+    com casamento no título vêm primeiro. Busca vazia devolve lista vazia.
+    Tarefas da categoria Limpeza apontam para a página "limpeza" (é lá que
+    aparecem na interface), mesmo com tab "manut"; as demais, para "manut".
+    """
+    terms = strip_accents(str(query or "")).split()
+    if not terms or limit <= 0:
+        return []
+    candidatos = []
+    for key, titulo, descricao in SEARCH_PAGES:
+        candidatos.append({"title": titulo, "sub": descricao, "page": key, "key": key,
+                          "kind": "page", "_hay": f"{titulo} {descricao}"})
+    for t in TWEAKS:
+        candidatos.append({"title": t.name, "sub": f"{t.cat} · {t.desc}"[:110],
+                           "page": "otim", "key": t.key, "kind": "tweak",
+                           "_hay": f"{t.name} {t.cat} {t.desc}"})
+    for t in ALL_TASKS:
+        if t.tab not in ("manut", "limpeza", "both"):
+            continue
+        page = "limpeza" if (t.tab == "limpeza" or t.cat == "Limpeza") else "manut"
+        candidatos.append({"title": t.name, "sub": f"{t.cat} · {t.desc}"[:110],
+                           "page": page, "key": t.key, "kind": "task",
+                           "_hay": f"{t.name} {t.cat} {t.desc}"})
+    ordem_kind = {"page": 0, "tweak": 1, "task": 2}
+    achados = []
+    for i, c in enumerate(candidatos):
+        titulo_norm = strip_accents(c["title"])
+        hay_norm = strip_accents(c["_hay"])
+        if not all(term in hay_norm for term in terms):
+            continue
+        no_titulo = sum(1 for term in terms if term in titulo_norm)
+        faixa = 0 if no_titulo == len(terms) else (1 if no_titulo else 2)
+        achados.append((faixa, ordem_kind[c["kind"]], i, c))
+    achados.sort(key=lambda x: x[:3])
+    return [{k: c[k] for k in ("title", "sub", "page", "key", "kind")}
+            for _, _, _, c in achados[:limit]]
+
+
+# ---- Aviso de piora da saúde dos discos ---------------------------------------
+def disk_health_alerts(disks, cfg):
+    """Compara a saúde atual dos discos com o registro anterior e avisa pioras.
+
+    disks segue o formato de parse_disk_health. O estado fica em
+    cfg["disk_health_state"] = {id: {life, errors}}, com id = nome + tamanho.
+    Na primeira leitura de um disco, só registra, sem aviso. Avisa se a vida
+    útil caiu ou se os erros de leitura/escrita aumentaram; sem dado de vida
+    útil, compara só os erros. Atualiza o cfg com o estado atual, mantendo
+    registros de discos ausentes nesta leitura. Não grava a configuração:
+    quem chama decide quando salvar.
+    """
+    if not isinstance(cfg, dict):
+        cfg = {}
+    estado = cfg.get("disk_health_state")
+    if not isinstance(estado, dict):
+        estado = {}
+    alertas = []
+    for d in disks or []:
+        if not isinstance(d, dict):
+            continue
+        nome = str(d.get("name") or "Disco").strip() or "Disco"
+        try:
+            tamanho = int(d.get("size") or 0)
+        except (TypeError, ValueError):
+            tamanho = 0
+        disco_id = f"{nome}|{tamanho}"
+        life = disk_life_pct(d)
+        errors = int((d.get("rerr") or 0) + (d.get("werr") or 0))
+        anterior = estado.get(disco_id)
+        if isinstance(anterior, dict):
+            motivos = []
+            life_ant = anterior.get("life")
+            if life is not None and isinstance(life_ant, (int, float)) and life < life_ant:
+                motivos.append(f"vida útil registrada caiu de {int(life_ant)}% para {life}%")
+            err_ant = anterior.get("errors")
+            if isinstance(err_ant, (int, float)) and errors > err_ant:
+                motivos.append(f"erros de leitura/escrita registrados subiram de {int(err_ant)} para {errors}")
+            if motivos:
+                alertas.append(f"Saúde do disco {nome}: " + "; ".join(motivos) +
+                               ". Vale manter cópia de segurança dos arquivos importantes.")
+        estado[disco_id] = {"life": life, "errors": errors}
+    cfg["disk_health_state"] = estado
+    return alertas
+
+
+# ---- Diagnóstico de gargalos --------------------------------------------------
+PS_DIAGNOSIS = r"""
+[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ErrorActionPreference='SilentlyContinue'
+$cpus = @(Get-CimInstance Win32_Processor)
+$cpu = $cpus | Select-Object -First 1
+$loads = @($cpus | ForEach-Object { $_.LoadPercentage } | Where-Object { $null -ne $_ })
+$load = if($loads.Count){ [int][Math]::Round(($loads | Measure-Object -Average).Average) } else { $null }
+$os = Get-CimInstance Win32_OperatingSystem
+$vol = Get-CimInstance Win32_LogicalDisk | Where-Object { $_.DeviceID -eq $env:SystemDrive } | Select-Object -First 1
+$media = ''
+try {
+  $dn = (Get-Partition -DriveLetter $env:SystemDrive.TrimEnd(':')).DiskNumber
+  $pd = Get-PhysicalDisk | Where-Object { [int]$_.DeviceId -eq [int]$dn } | Select-Object -First 1
+  $media = [string]$pd.MediaType
+  if($media -in @('', 'Unspecified', '0') -and [string]$pd.BusType -eq 'NVMe'){ $media = 'SSD' }
+} catch { }
+[pscustomobject]@{ CpuName = [string]$cpu.Name; Cores = $cpu.NumberOfCores;
+  Threads = $cpu.NumberOfLogicalProcessors; CpuLoad = $load;
+  RamTotal = [int64]$os.TotalVisibleMemorySize * 1024; RamFree = [int64]$os.FreePhysicalMemory * 1024;
+  SysLetter = $env:SystemDrive.TrimEnd(':'); SysTotal = [int64]$vol.Size; SysFree = [int64]$vol.FreeSpace;
+  Media = $media } | ConvertTo-Json -Compress -Depth 4
+"""
+
+
+def _pct(parte, total):
+    if not total or parte is None:
+        return None
+    return round(max(0.0, min(100.0, parte * 100.0 / total)), 1)
+
+
+def parse_diagnosis(raw):
+    """Normaliza a leitura bruta e monta os achados do diagnóstico de gargalos.
+
+    raw é o JSON do PowerShell (CpuName, Cores, Threads, CpuLoad, RamTotal,
+    RamFree, SysLetter, SysTotal, SysFree, Media, StartupCount), em bytes.
+    Devolve {cpu, ram, sysdisk, startup, findings}; cada finding é
+    {level: "ok"|"warn"|"bad", title, text, page}. Leitura sem dados não vira
+    "tudo certo": vira aviso de coleta incompleta.
+    """
+    raw = raw if isinstance(raw, dict) else {}
+    load = _num(raw.get("CpuLoad"))
+    cpu = {"name": str(raw.get("CpuName") or "").strip(),
+           "cores": int(_num(raw.get("Cores")) or 0),
+           "threads": int(_num(raw.get("Threads")) or 0),
+           "load": None if load is None else int(max(0, min(100, round(load))))}
+    ram_total = int(_num(raw.get("RamTotal")) or 0)
+    ram_free = _num(raw.get("RamFree"))
+    ram = {"total": ram_total, "free": None if ram_free is None else int(ram_free),
+           "used_pct": _pct(ram_total - ram_free, ram_total) if ram_free is not None else None}
+    sys_total = int(_num(raw.get("SysTotal")) or 0)
+    sys_free = _num(raw.get("SysFree"))
+    media = str(raw.get("Media") or "").strip()
+    if media.lower() in ("unspecified", "unknown", "0"):
+        media = ""
+    elif "ssd" in media.lower():
+        media = "SSD"
+    elif "hdd" in media.lower():
+        media = "HDD"
+    sysdisk = {"letter": str(raw.get("SysLetter") or "").strip().rstrip(":").upper(),
+               "total": sys_total, "free": None if sys_free is None else int(sys_free),
+               "pct_free": _pct(sys_free, sys_total), "media": media}
+    startup_count = _num(raw.get("StartupCount"))
+    startup = {"count": None if startup_count is None else int(startup_count)}
+
+    findings = []
+
+    def add(level, title, text, page):
+        findings.append({"level": level, "title": title, "text": text, "page": page})
+
+    if ram["used_pct"] is not None and ram["used_pct"] >= 90:
+        add("bad", "Memória quase cheia",
+            f"Leitura de {ram['used_pct']:.0f}% da memória em uso. Programas abertos e itens de "
+            "inicialização são os primeiros pontos de verificação.", "inic")
+    elif ram["used_pct"] is not None and ram["used_pct"] >= 80:
+        add("warn", "Memória com uso alto",
+            f"Leitura de {ram['used_pct']:.0f}% da memória em uso. Vale observar quais programas "
+            "ficam abertos em segundo plano.", "inic")
+    if sysdisk["pct_free"] is not None and sysdisk["pct_free"] < 5:
+        add("bad", "Disco do sistema quase cheio",
+            f"Unidade {sysdisk['letter'] or 'do sistema'}: com {sysdisk['pct_free']:.0f}% livres "
+            f"({fmt_size(sysdisk['free'] or 0)}). Pouco espaço livre atrapalha atualizações e arquivos temporários.",
+            "limpeza")
+    elif sysdisk["pct_free"] is not None and sysdisk["pct_free"] < 10:
+        add("warn", "Disco do sistema com pouco espaço livre",
+            f"Unidade {sysdisk['letter'] or 'do sistema'}: com {sysdisk['pct_free']:.0f}% livres "
+            f"({fmt_size(sysdisk['free'] or 0)}). Uma limpeza pode recuperar espaço.", "limpeza")
+    if cpu["load"] is not None and cpu["load"] >= 90:
+        add("warn", "CPU com carga alta nesta leitura",
+            f"Carga de {cpu['load']}% no instante da leitura. Pode ser um pico momentâneo; "
+            "vale repetir a leitura e observar o Gerenciador de Tarefas.", "painel")
+    if startup["count"] is not None and startup["count"] > 25:
+        add("bad", "Muitos itens de inicialização",
+            f"{startup['count']} itens habilitados para iniciar com o Windows. Desativar os que "
+            "não são necessários tende a deixar a entrada no Windows mais leve.", "inic")
+    elif startup["count"] is not None and startup["count"] > 15:
+        add("warn", "Vários itens de inicialização",
+            f"{startup['count']} itens habilitados para iniciar com o Windows. Vale revisar a lista "
+            "e desativar os que não são necessários.", "inic")
+    if media == "HDD":
+        add("warn", "Disco do sistema é um HD mecânico",
+            "HD mecânico como disco do sistema costuma deixar abertura de programas e do próprio "
+            "Windows mais lenta que um SSD. É uma característica do hardware, não um defeito.", "painel")
+
+    tem_dado = bool(cpu["name"] or ram_total or sys_total or startup["count"] is not None)
+    if raw.get("_coleta_falhou") or not tem_dado:
+        add("warn", "Leitura incompleta",
+            "Não foi possível coletar todos os dados desta leitura. Tentar novamente pode completar o diagnóstico.",
+            "painel")
+    elif not findings:
+        add("ok", "Nenhum gargalo evidente nesta leitura",
+            "CPU, memória, espaço no disco do sistema e itens de inicialização dentro do esperado "
+            "no instante da leitura.", "painel")
+    ordem = {"bad": 0, "warn": 1, "ok": 2}
+    findings.sort(key=lambda f: ordem[f["level"]])
+    return {"cpu": cpu, "ram": ram, "sysdisk": sysdisk, "startup": startup, "findings": findings}
+
+
+def collect_diagnosis():
+    """Coleta o diagnóstico (PowerShell fixo, sem texto livre) e devolve parse_diagnosis.
+
+    A contagem de inicialização reaproveita list_startup (só itens habilitados).
+    Falha de coleta não levanta exceção: volta como finding de leitura incompleta.
+    """
+    raw = {}
+    try:
+        got = run_ps_json(PS_DIAGNOSIS, timeout=60)
+        if isinstance(got, dict):
+            raw = got
+        else:
+            raw["_coleta_falhou"] = True
+    except Exception:
+        raw["_coleta_falhou"] = True
+    if not _num(raw.get("SysTotal")):
+        free, total = disk_info()
+        if total:
+            raw.setdefault("SysLetter", SYSDRIVE[:1])
+            raw["SysTotal"], raw["SysFree"] = total, free
+    try:
+        raw["StartupCount"] = sum(1 for i in list_startup() if i.get("enabled"))
+    except Exception:
+        pass
+    return parse_diagnosis(raw)
+
+
+# ---- Arquivos grandes e duplicados (somente leitura) --------------------------
+_SCAN_PROTECTED_DIRS = frozenset((
+    "windows", "program files", "program files (x86)", "programdata",
+    "$recycle.bin", "system volume information", "appdata", "recovery", "perflogs",
+))
+
+
+def _path_has_protected_dir(path):
+    partes = re.split(r"[\\/]+", str(path))
+    return any(p.strip().lower() in _SCAN_PROTECTED_DIRS for p in partes if p.strip())
+
+
+def _partial_hash(path, size):
+    """Hash dos primeiros e últimos 64 KB (mais o tamanho), para confirmar duplicados."""
+    h = hashlib.sha256()
+    h.update(str(size).encode("ascii"))
+    with open(path, "rb") as f:
+        h.update(f.read(64 * 1024))
+        if size > 64 * 1024:
+            f.seek(max(0, size - 64 * 1024))
+            h.update(f.read(64 * 1024))
+    return h.hexdigest()
+
+
+def scan_large_files(roots=None, min_size=100 * 1024 * 1024, dup_min_size=10 * 1024 * 1024,
+                     limit=200, time_limit=180, cancel=None):
+    """Procura arquivos grandes e possíveis duplicados. Nunca apaga nada.
+
+    Devolve {large: [{path, size, mtime}], duplicates: [{size, paths}],
+    scanned, truncated}. scanned conta arquivos regulares examinados;
+    truncated indica corte por tempo, limite ou cancelamento. Pastas
+    protegidas (Windows, Program Files, AppData etc.) são excluídas em
+    qualquer nível, inclusive se uma raiz apontar para dentro delas.
+    Junções e links não são seguidos. Duplicados são agrupados por tamanho
+    e confirmados por hash parcial, nunca só pelo tamanho.
+    Sem roots, varre o perfil do usuário e a raiz das outras unidades fixas.
+    cancel é um threading.Event opcional.
+    """
+    if roots is None:
+        roots = [USERPROFILE] + [f"{l}:\\" for l in fixed_drives()
+                                 if l.upper() != SYSDRIVE[:1].upper()]
+    elif isinstance(roots, (str, os.PathLike)):
+        roots = [roots]
+    deadline = time.monotonic() + time_limit if time_limit else None
+    truncated = False
+
+    def cortado():
+        return bool((cancel is not None and cancel.is_set()) or
+                    (deadline is not None and time.monotonic() >= deadline))
+
+    large = []
+    por_tamanho = {}
+    scanned = 0
+    vistos = 0
+    pilha = []
+    raizes_vistas = set()
+    for r in roots or []:
+        r = os.fspath(r)
+        chave = os.path.normcase(os.path.abspath(r))
+        if chave in raizes_vistas or _path_has_protected_dir(r) or is_reparse_path(r):
+            continue
+        raizes_vistas.add(chave)
+        pilha.append(r)
+    while pilha:
+        if cortado():
+            truncated = True
+            break
+        pasta = pilha.pop()
+        try:
+            with os.scandir(pasta) as it:
+                entradas = list(it)
+        except OSError:
+            continue
+        for e in entradas:
+            vistos += 1
+            if vistos % 256 == 0 and cortado():
+                truncated = True
+                break
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    if e.name.lower() in _SCAN_PROTECTED_DIRS or is_reparse_path(e.path):
+                        continue
+                    pilha.append(e.path)
+                    continue
+                if not e.is_file(follow_symlinks=False) or is_reparse_path(e.path):
+                    continue
+                st = e.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            scanned += 1
+            if st.st_size >= min_size:
+                large.append({"path": e.path, "size": int(st.st_size), "mtime": st.st_mtime})
+            if st.st_size >= dup_min_size:
+                por_tamanho.setdefault(int(st.st_size), []).append(e.path)
+        if truncated:
+            break
+
+    large.sort(key=lambda x: x["size"], reverse=True)
+    if len(large) > limit:
+        truncated = True
+        large = large[:max(0, limit)]
+
+    duplicates = []
+    for size in sorted((s for s, ps in por_tamanho.items() if len(ps) >= 2), reverse=True):
+        if cortado():
+            truncated = True
+            break
+        por_hash = {}
+        for path in por_tamanho[size]:
+            if cortado():
+                truncated = True
+                break
+            try:
+                digest = _partial_hash(path, size)
+            except OSError:
+                continue
+            por_hash.setdefault(digest, []).append(path)
+        for paths in por_hash.values():
+            if len(paths) >= 2:
+                duplicates.append({"size": size, "paths": sorted(paths)})
+    duplicates.sort(key=lambda g: g["size"], reverse=True)
+    if len(duplicates) > 100:
+        truncated = True
+        duplicates = duplicates[:100]
+    return {"large": large, "duplicates": duplicates,
+            "scanned": scanned, "truncated": truncated}
+
+
+def open_file_location(path):
+    """Abre o Explorer com o arquivo selecionado. Devolve (ok, mensagem)."""
+    if not path or not os.path.exists(path):
+        return False, f"O caminho não existe: {path}"
+    if not IS_WIN:
+        return False, "disponível só no Windows"
+    try:        # deixa o Explorer trazer a janela para frente (o app roda como administrador)
+        ctypes.windll.user32.AllowSetForegroundWindow(0xFFFFFFFF)
+    except Exception:
+        pass
+    try:
+        subprocess.Popen(["explorer.exe", "/select," + os.path.normpath(str(path))],
+                         creationflags=CREATE_NO_WINDOW)
+        return True, "explorer.exe"
+    except OSError as e:
+        return False, f"Não foi possível abrir o Explorer: {e}"
 
 
 # ---- Logo embutida ----

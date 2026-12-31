@@ -1,6 +1,6 @@
 [Setup]
 AppName=Shiro Boost
-AppVersion=1.4.0
+AppVersion=1.5.0
 AppPublisher=Daniel Melo (shiro-fps)
 AppPublisherURL=https://github.com/shiro-fps/shiroboost
 AppSupportURL=https://github.com/shiro-fps/shiroboost/issues

@@ -4,13 +4,13 @@
 import os, sys, time, threading, queue, traceback, subprocess, platform, html, re
 import datetime as dt
 import ctypes
-from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QRectF, Property, Signal, QTimer, QSize, QByteArray
+from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QRectF, Property, Signal, QTimer, QSize, QByteArray, QPoint, QEvent
 from PySide6.QtGui import QColor, QPainter, QFont, QIcon, QPixmap, QPalette, QPen, QGuiApplication
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication, QWidget, QMainWindow, QHBoxLayout, QVBoxLayout, QGridLayout, QPushButton, QLabel,
                                QStackedWidget, QFrame, QScrollArea, QLineEdit, QComboBox as _QtComboBox, QProgressBar, QTabWidget, QTableWidget,
-                               QTableWidgetItem, QHeaderView, QAbstractItemView, QPlainTextEdit, QTextEdit, QListWidget,
-                               QMessageBox, QFileDialog, QInputDialog, QMenu)
+                               QTableWidgetItem, QHeaderView, QAbstractItemView, QPlainTextEdit, QTextEdit, QListWidget, QListWidgetItem,
+                               QMessageBox, QFileDialog, QInputDialog, QMenu, QDialog)
 import motor as M
 
 class QComboBox(_QtComboBox):
@@ -83,6 +83,8 @@ SVG = {
  "save": '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>',
  "app-x": '<rect width="18" height="18" x="3" y="3" rx="3"/><path d="M3 9h18"/><path d="m10 13 4 4"/><path d="m14 13-4 4"/>',
  "star": '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+ "activity": '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
+ "folder": '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
 }
 CAT_SVG = {"Proteção": "shield", "Limpeza": "trash", "Rede": "globe", "Atualizações": "download", "Antivírus": "shield-check",
            "Reparo": "wrench", "Disco": "hard-drive", "Energia": "zap", "Desempenho": "gauge", "Privacidade": "lock", "Conforto": "pointer",
@@ -90,8 +92,9 @@ CAT_SVG = {"Proteção": "shield", "Limpeza": "trash", "Rede": "globe", "Atualiz
            "Jogos": "gamepad", "Multimídia": "film", "Utilitários": "wrench", "Segurança": "lock", "Runtimes": "layers", "Outro": "plus"}
 NAV = (("painel", "home", "Painel"), ("otim", "zap", "Otimizações"), ("limpeza", "trash", "Limpeza"), ("debloat", "app-x", "Debloat"),
        ("drivers", "cpu", "Drivers"), ("appopt", "gauge", "Otimizar apps"),
+       ("diag", "activity", "Diagnóstico"), ("arquivos", "layers", "Arquivos grandes"),
        ("manut", "wrench", "Manutenção"), ("inic", "rocket", "Inicialização"), ("rest", "shield", "Restauração"),
-       ("apps", "package", "Programas"), ("tools", "wrench", "Ferramentas"), ("logs", "file-text", "Relatório e logs"), ("config", "settings", "Configurações"))
+       ("apps", "package", "Programas"), ("tools", "wrench", "Ferramentas"), ("logs", "file-text", "Relatório e logs"), ("feedback", "message", "Bugs e sugestões"), ("config", "settings", "Configurações"))
 
 _pm_cache = {}
 def pix(name, color, size=20):
@@ -170,6 +173,9 @@ def qss():
     QTabBar::tab:selected {{ color: {T['accent']}; border-bottom: 2px solid {T['accent']}; }}
     QTableWidget, QPlainTextEdit, QTextEdit, QListWidget {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 12px; gridline-color: {T['line']}; }}
     QTableWidget::item:selected, QListWidget::item:selected {{ background: {T['btn']}; color: {T['onacc']}; }}
+    #searchpop {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 12px; outline: none; }}
+    #searchpop::item {{ padding: 7px 12px; border-radius: 8px; }}
+    #searchpop::item:selected {{ background: {T['btn']}; color: {T['onacc']}; }}
     QHeaderView::section {{ background: {T['side']}; color: {T['muted']}; border: none; padding: 6px; }}
     QMessageBox, QInputDialog {{ background: {T['bg']}; }}
     """
@@ -381,7 +387,7 @@ def app_icon():
 
 # ---------------------------------------------------------------- janela
 class Janela(QMainWindow):
-    KEYS = ["painel", "otim", "limpeza", "debloat", "drivers", "appopt", "manut", "rest", "apps", "tools", "logs", "config", "inic", "agenda"]
+    KEYS = ["painel", "otim", "limpeza", "debloat", "drivers", "appopt", "diag", "arquivos", "manut", "rest", "apps", "tools", "logs", "feedback", "config", "inic", "agenda"]
     APP_NAMES = {"install": "Instalar", "upgrade": "Atualizar", "uninstall": "Desinstalar"}
 
     def __init__(self):
@@ -403,6 +409,9 @@ class Janela(QMainWindow):
         self.db_loaded, self.db_loading = False, False
         self.dr_rows, self.dr_loaded, self.dr_loading = [], False, False
         self.ao_rows, self.ao_loaded, self.ao_loading = [], False, False
+        self.dg_loaded, self.dg_loading = False, False
+        self.arq_loading, self.arq_cancel = False, None
+        self._health_shown = set()          # textos de piora de disco já mostrados nesta sessão
         self.su_loaded, self.update_info, self._disks_at = set(), None, 0.0
         self.toggles, self.combos, self.cards = {}, {}, {}
         self.tw_badges, self.mn_cards, self.risk_lbls = {}, {}, {}
@@ -428,7 +437,7 @@ class Janela(QMainWindow):
         right = QVBoxLayout(); right.setSpacing(0); h.addLayout(right, 1)
         right.addWidget(self._topbar())
         self.stack = QStackedWidget(); right.addWidget(self.stack, 1)
-        for fn in (self._pg_painel, self._pg_otim, self._pg_limpeza, self._pg_debloat, self._pg_drivers, self._pg_appopt, self._pg_manut, self._pg_rest, self._pg_apps, self._pg_tools, self._pg_logs,
+        for fn in (self._pg_painel, self._pg_otim, self._pg_limpeza, self._pg_debloat, self._pg_drivers, self._pg_appopt, self._pg_diag, self._pg_arquivos, self._pg_manut, self._pg_rest, self._pg_apps, self._pg_tools, self._pg_logs, self._pg_feedback,
                    self._pg_config, self._pg_inic, self._pg_agenda):
             self.stack.addWidget(fn())
         right.addWidget(self._runbar())
@@ -436,6 +445,7 @@ class Janela(QMainWindow):
         self.live = QTimer(self); self.live.timeout.connect(self._refresh_live); self.live.start(4000)
         self.diskt = QTimer(self); self.diskt.timeout.connect(lambda: self.refresh_disks() if self.page == "painel" else None); self.diskt.start(600000)
         QTimer.singleShot(2500, lambda: self.check_updates(manual=False))
+        QTimer.singleShot(700, self._check_whats_new)
         self.show_page("painel")
         self.refresh_hw(); self.refresh_states(); self.refresh_disks(); self._refresh_live(); self._refresh_history(); self.rp_reload()
         self._refresh_profiles(); self._refresh_dash()
@@ -568,6 +578,9 @@ class Janela(QMainWindow):
         if key == "debloat" and not self.db_loaded: self._load_debloat()
         if key == "drivers" and not self.dr_loaded: self._load_drivers()
         if key == "appopt" and not self.ao_loaded: self._load_appopt()
+        if key == "diag" and not self.dg_loaded: self._load_diag()
+        # "arquivos" não varre sozinho ao abrir: a varredura é pesada e espera o clique em "Varrer agora".
+        if hasattr(self, "search_pop"): self.search_pop.hide()
         if key == "painel": self._refresh_results()
         QTimer.singleShot(60, self._refit_page)
         self._update_runbar()
@@ -625,10 +638,123 @@ class Janela(QMainWindow):
 
     # ---------------------------------------------------------- BARRA SUPERIOR FIXA: ponto de restauração
     def _topbar(self):
-        bar = QWidget(); bar.setObjectName("topbar"); th = QHBoxLayout(bar); th.setContentsMargins(28, 10, 24, 0); th.addStretch()
+        bar = QWidget(); bar.setObjectName("topbar"); th = QHBoxLayout(bar); th.setContentsMargins(28, 10, 24, 0); th.setSpacing(10)
+        self.search_edit = QLineEdit(); self.search_edit.setPlaceholderText("Buscar no app…"); self.search_edit.setFixedWidth(260)
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setToolTip("Busca páginas, ajustes e tarefas pelo nome. Enter abre o primeiro resultado; Esc limpa.")
+        self.search_edit.textChanged.connect(self._search_changed)
+        self.search_edit.installEventFilter(self)
+        th.addWidget(self.search_edit); th.addStretch()
         self.btn_rp = btn("Ponto de restauração", "primary", self._restore_menu, "shield")
         self.btn_rp.setToolTip("Criar um ponto de restauração agora ou ver os anteriores. Recomendado antes de aplicar qualquer opção com risco.")
-        th.addWidget(self.btn_rp); return bar
+        th.addWidget(self.btn_rp)
+        # Lista suspensa de resultados: filha da janela (sobreposta), sem tirar o foco do campo de busca.
+        self.search_pop = QListWidget(self); self.search_pop.setObjectName("searchpop")
+        self.search_pop.setFocusPolicy(Qt.NoFocus); self.search_pop.hide()
+        self.search_pop.itemClicked.connect(self._search_activate)
+        return bar
+
+    def _search_place(self):
+        pos = self.search_edit.mapTo(self, QPoint(0, self.search_edit.height() + 4))
+        self.search_pop.move(pos)
+
+    def _search_changed(self, text):
+        q = (text or "").strip()
+        if len(q) < 2:
+            self.search_pop.hide(); return
+        try:
+            results = M.search_app(q, limit=12) or []
+        except Exception:
+            results = []
+        results = [r for r in results if isinstance(r, dict)][:12]
+        self.search_pop.clear()
+        if not results:
+            it = QListWidgetItem("Nada encontrado"); it.setFlags(Qt.NoItemFlags); self.search_pop.addItem(it)
+        for r in results:
+            title = str(r.get("title") or ""); sub = str(r.get("sub") or "")
+            it = QListWidgetItem(title + ("\n" + sub if sub else ""))
+            it.setData(Qt.UserRole, r); it.setToolTip(sub or title)
+            self.search_pop.addItem(it)
+        self.search_pop.setCurrentRow(0 if results else -1)
+        n = max(1, self.search_pop.count())
+        self.search_pop.setFixedSize(380, min(392, max(52, n * 56 + 10)))
+        self._search_place(); self.search_pop.show(); self.search_pop.raise_()
+
+    def _search_activate(self, item=None):
+        if item is None or item is False:
+            item = self.search_pop.currentItem()
+        data = item.data(Qt.UserRole) if item is not None else None
+        if not isinstance(data, dict):
+            return
+        title = str(data.get("title") or ""); page = data.get("page")
+        kind = data.get("kind"); key = data.get("key")
+        self.search_pop.hide()
+        self.search_edit.blockSignals(True); self.search_edit.clear(); self.search_edit.blockSignals(False)
+        if page not in self.KEYS:
+            self.lbl_status.setText(f"Busca: {title}" if title else "Busca sem destino."); return
+        if kind in ("tweak", "task") and key:
+            self._search_clear_filters(page)   # filtro/busca da página não pode esconder o cartão procurado
+        self.show_page(page)
+        if title:
+            self.lbl_status.setText(f"Busca: {title}")
+        if kind in ("tweak", "task") and key and key in self.cards:
+            QTimer.singleShot(90, lambda k=key: self._highlight_card(k))
+
+    def _search_clear_filters(self, page):
+        try:
+            if page == "otim":
+                self.tw_filter = "Todos"; self.tw_search.clear(); self._tw_render(); self._sync_subs()
+            elif page == "manut":
+                self.mn_filter = "Todos"; self.mn_search.clear(); self._mn_render(); self._sync_subs()
+            elif page == "limpeza":
+                self.cl_search.clear(); self._cl_render()
+            elif page == "apps":
+                self.ap_search.clear(); self._ap_render()
+        except Exception:
+            pass
+
+    def _highlight_card(self, key):
+        card = self.cards.get(key)
+        if card is None or not card.isVisible():
+            return
+        w = card.parentWidget()
+        while w is not None:
+            if isinstance(w, QScrollArea):
+                w.ensureWidgetVisible(card, 24, 24); break
+            w = w.parentWidget()
+        if isinstance(card, Surface):
+            prev = card.property("sel")
+            card.setProperty("sel", True); card.update()
+            def restore(c=card, p=prev):
+                c.setProperty("sel", p); c.update()
+        else:
+            prev = card.styleSheet()
+            card.setStyleSheet(f"background:{T['card2']};border-radius:12px")
+            def restore(c=card, p=prev):
+                c.setStyleSheet(p)
+        QTimer.singleShot(1800, restore)
+
+    def eventFilter(self, obj, event):
+        if obj is getattr(self, "search_edit", None):
+            if event.type() == QEvent.KeyPress:
+                k = event.key()
+                if k == Qt.Key_Escape:
+                    self.search_pop.hide(); self.search_edit.clear(); return True
+                if k in (Qt.Key_Return, Qt.Key_Enter) and self.search_pop.isVisible():
+                    self._search_activate(); return True
+                if k in (Qt.Key_Down, Qt.Key_Up) and self.search_pop.isVisible() and self.search_pop.count():
+                    row = self.search_pop.currentRow()
+                    row = min(self.search_pop.count() - 1, row + 1) if k == Qt.Key_Down else max(0, row - 1)
+                    self.search_pop.setCurrentRow(row); return True
+            elif event.type() == QEvent.FocusOut:
+                # Atraso curto: clique num resultado ainda chega antes de a lista fechar.
+                QTimer.singleShot(250, lambda: None if self.search_pop.underMouse() else self.search_pop.hide())
+        return super().eventFilter(obj, event)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if hasattr(self, "search_pop") and self.search_pop.isVisible():
+            self._search_place()
 
     def _restore_actions(self):
         return [("Criar ponto de restauração agora", lambda: self.rp_create(False)),
@@ -657,6 +783,16 @@ class Janela(QMainWindow):
         col = QVBoxLayout(); col.setSpacing(2); col.addWidget(lbl("Manutenção rápida", bold=True, size=16))
         col.addWidget(lbl("Seleciona a limpeza recomendada do Windows (temporários, Lixeira, caches do Windows Update e de miniaturas…) e abre a Limpeza para revisão antes de executar.", "muted", wrap=True))
         hh.addLayout(col, 1); hh.addWidget(btn("Revisar e executar", "primary", self.quick_maintenance)); lay.addWidget(hero)
+        self.alert_disk = cartao("info"); adh = QHBoxLayout(self.alert_disk); adh.setContentsMargins(14, 10, 10, 10); adh.setSpacing(10)
+        self.alert_disk_icon = icon_label("alert", T["warn"], 18); adh.addWidget(self.alert_disk_icon, 0, Qt.AlignTop)
+        self.alert_disk_txt = lbl("", wrap=True); adh.addWidget(self.alert_disk_txt, 1)
+        adh.addWidget(btn("Abrir Limpeza", "ghost", lambda: self.show_page("limpeza"), "trash"), 0, Qt.AlignTop)
+        self.alert_disk.hide(); lay.addWidget(self.alert_disk)
+        self.alert_health = cartao("info"); ahh = QHBoxLayout(self.alert_health); ahh.setContentsMargins(14, 10, 10, 10); ahh.setSpacing(10)
+        ahh.addWidget(icon_label("hard-drive", T["warn"], 18), 0, Qt.AlignTop)
+        self.alert_health_txt = lbl("", wrap=True, color=T["warn"]); ahh.addWidget(self.alert_health_txt, 1)
+        ahh.addWidget(btn("Entendi", "ghost", lambda: self.alert_health.hide()), 0, Qt.AlignTop)
+        self.alert_health.hide(); lay.addWidget(self.alert_health)
         self.tiles = FlowGrid(lambda w: 4 if w >= 880 else (2 if w >= 480 else 1)); self.dash = {}; ws = []
         for key, icon, color, cap in (("cpu", "cpu", T["tile"], "Processador"), ("gpu", "monitor", T["tile"], "Gráficos"),
                                       ("ram", "memory", T["tile"], "Memória"), ("disk", "hard-drive", T["tile"], "Armazenamento")):
@@ -751,8 +887,33 @@ class Janela(QMainWindow):
     # ---- saúde dos discos
     def refresh_disks(self): bg(M.collect_disk_health, self._on_disks)
 
+    def _refresh_low_disk(self):
+        """Aviso de disco quase cheio. Chamado só quando os discos atualizam (sem custo no ciclo ao vivo)."""
+        if not hasattr(self, "alert_disk"):
+            return
+        try:
+            alerts = M.low_disk_alerts() or []
+        except Exception:
+            self.alert_disk.hide(); return
+        alerts = [a for a in alerts if isinstance(a, dict)]
+        if not alerts:
+            self.alert_disk.hide(); return
+        cor = T["bad"] if any(a.get("level") == "bad" for a in alerts) else T["warn"]
+        linhas = []
+        for a in alerts:
+            letra = str(a.get("letter") or "?").rstrip(":") + ":"
+            total, free = a.get("total") or 0, a.get("free") or 0
+            pct = (100.0 * free / total) if total else a.get("pct_free")
+            pct_txt = f" ({float(pct):.0f}% livres)" if pct is not None else ""
+            linhas.append(f"Unidade {letra} {M.fmt_size(free)} livres de {M.fmt_size(total)}{pct_txt}.")
+        self.alert_disk_icon.setPixmap(pix("alert", cor, 18))
+        self.alert_disk_txt.setStyleSheet(f"color:{cor}")
+        self.alert_disk_txt.setText("Espaço livre baixo.\n" + "\n".join(linhas))
+        self.alert_disk.show()
+
     def _on_disks(self, res):
         self._disks_at = time.time()
+        self._refresh_low_disk()
         self.disk_grid.clear()
         if isinstance(res, Exception) or not res:
             self.disk_msg.setText("Não foi possível ler a saúde dos discos (alguns PCs exigem administrador)."); self.disk_msg.show(); return
@@ -766,6 +927,17 @@ class Janela(QMainWindow):
             b.setStyleSheet(f"#disk {{ border-left: 4px solid {cores[st]}; }}")
             b.clicked.connect(lambda _=False, dd=d: self.info(M.disk_details_text(dd))); ws.append(b)
         self.disk_grid.set_items(ws)
+        # Piora de saúde: o motor compara com o registro guardado e atualiza cfg em memória; aqui grava.
+        try:
+            textos = M.disk_health_alerts(res, self.cfg) or []
+            M.save_config(self.cfg)
+        except Exception:
+            textos = []
+        novos = [str(t) for t in textos if str(t) not in self._health_shown]
+        if novos:
+            self._health_shown.update(novos)
+            self.alert_health_txt.setText("Aviso de saúde de disco:\n" + "\n".join(novos))
+            self.alert_health.show()
 
     def show_disk_details(self):
         if not self.disks: self.info("Ainda não há dados de saúde dos discos."); return
@@ -1691,6 +1863,207 @@ class Janela(QMainWindow):
         ok, msg = M.open_app_config_dir(app["key"])
         if not ok: self.info(msg, "warn")
 
+    # ---------------------------------------------------------- DIAGNÓSTICO
+    @staticmethod
+    def _pct_txt(v):
+        try:
+            return f"{float(v):.0f}%"
+        except (TypeError, ValueError):
+            return "—"
+
+    def _pg_diag(self):
+        w, v = page_box()
+        self.dg_btn_refresh = btn("Atualizar", "ghost", lambda: self._load_diag(True), "refresh")
+        v.addWidget(header("Diagnóstico",
+                           "Leitura honesta de processador, memória, disco e inicialização. Sem promessa de ganho de FPS.",
+                           self.dg_btn_refresh))
+        self.dg_status = lbl("A leitura é feita ao abrir esta página.", "muted", wrap=True); v.addWidget(self.dg_status)
+        sa, lay = scroll_page(); self.dg_lay = lay; lay.addStretch(); v.addWidget(sa, 1); return w
+
+    def _load_diag(self, force=False):
+        if self.dg_loading or (self.dg_loaded and not force):
+            return
+        self.dg_loading = True; self.dg_status.setText("Lendo…")
+        self.dg_btn_refresh.setEnabled(False)
+        bg(M.collect_diagnosis, self._on_diag)
+
+    def _on_diag(self, res):
+        self.dg_loading = False; self.dg_btn_refresh.setEnabled(True)
+        self._clear_layout(self.dg_lay)
+        if isinstance(res, Exception) or not isinstance(res, dict):
+            self.dg_loaded = False
+            self.dg_status.setText("Não foi possível concluir a leitura.")
+            self.dg_lay.addWidget(lbl(f"Motivo: {res}", "muted", wrap=True)); self.dg_lay.addStretch(); return
+        self.dg_loaded = True
+        self.dg_status.setText("Leitura concluída. Valores do momento da coleta; carga e memória mudam a todo instante.")
+        cpu = res.get("cpu") or {}; ram = res.get("ram") or {}
+        sd = res.get("sysdisk") or {}; ini = res.get("startup") or {}
+        ram_used = ram.get("used_pct")
+        if ram_used is None and ram.get("total"):
+            ram_used = 100.0 * (ram["total"] - (ram.get("free") or 0)) / ram["total"]
+        sd_pct = (100.0 * (sd.get("free") or 0) / sd["total"]) if sd.get("total") else sd.get("pct_free")
+        letra = str(sd.get("letter") or "?").rstrip(":") + ":"
+        metrics = (
+            ("cpu", "Processador", str(cpu.get("name") or "—"),
+             f"{cpu.get('cores') or '—'} núcleos · {cpu.get('threads') or '—'} threads · carga {self._pct_txt(cpu.get('load'))}"),
+            ("memory", "Memória", M.fmt_size(ram["total"]) if ram.get("total") else "—",
+             f"{self._pct_txt(ram_used)} em uso" + (f" · {M.fmt_size(ram['free'])} livres" if ram.get("free") is not None else "")),
+            ("hard-drive", "Disco do sistema",
+             f"{letra} {M.fmt_size(sd['free'])} livres" if sd.get("free") is not None else "—",
+             f"{self._pct_txt(sd_pct)} livres" + (f" de {M.fmt_size(sd['total'])}" if sd.get("total") else "")
+             + (f" · {sd['media']}" if sd.get("media") else "")),
+            ("rocket", "Inicialização",
+             f"{ini.get('count')} item(ns)" if ini.get("count") is not None else "—",
+             "Entradas que ligam junto com o Windows."),
+        )
+        grid = FlowGrid(lambda w: 4 if w >= 880 else (2 if w >= 480 else 1)); ws = []
+        for icon, cap, val, sub in metrics:
+            c = cartao(); cv = QVBoxLayout(c); cv.setContentsMargins(14, 14, 14, 14); cv.setSpacing(4)
+            top = QHBoxLayout(); top.addWidget(square_icon(icon, T["tile"], 40, 22)); top.addStretch(); cv.addLayout(top)
+            cv.addSpacing(6); cv.addWidget(lbl(cap, "muted"))
+            cv.addWidget(lbl(val, bold=True, size=14, wrap=True)); cv.addWidget(lbl(sub, "muted", wrap=True, size=12))
+            ws.append(c)
+        grid.set_items(ws); self.dg_lay.addWidget(grid)
+        self.dg_lay.addWidget(lbl("Achados", "cat"))
+        findings = [f for f in (res.get("findings") or []) if isinstance(f, dict)]
+        if not findings:
+            self.dg_lay.addWidget(lbl("Nenhum achado registrado nesta leitura.", "muted", wrap=True))
+        cores = {"ok": T["ok"], "warn": T["warn"], "bad": T["bad"]}
+        icons = {"ok": "shield-check", "warn": "alert", "bad": "octagon-x"}
+        for f in findings:
+            nivel = f.get("level") if f.get("level") in cores else "warn"
+            c = cartao(); h = QHBoxLayout(c); h.setContentsMargins(16, 12, 16, 12); h.setSpacing(12)
+            h.addWidget(icon_label(icons[nivel], cores[nivel], 18), 0, Qt.AlignTop)
+            col = QVBoxLayout(); col.setSpacing(2)
+            col.addWidget(lbl(str(f.get("title") or "Achado"), bold=True, size=14, wrap=True))
+            if f.get("text"):
+                col.addWidget(lbl(str(f["text"]), "muted", wrap=True))
+            h.addLayout(col, 1)
+            if f.get("page") in self.KEYS:
+                h.addWidget(btn("Abrir", "ghost", lambda pg=f["page"]: self.show_page(pg)), 0, Qt.AlignTop)
+            self.dg_lay.addWidget(c)
+        self.dg_lay.addStretch()
+        QTimer.singleShot(60, self._refit_page)
+
+    # ---------------------------------------------------------- ARQUIVOS GRANDES
+    def _pg_arquivos(self):
+        w, v = page_box()
+        v.addWidget(header("Arquivos grandes",
+                           "Revisão manual de arquivos grandes e possíveis duplicados. Nada é apagado pelo app."))
+        info = cartao("info"); ih = QHBoxLayout(info); ih.setContentsMargins(14, 10, 14, 10); ih.setSpacing(10)
+        ih.addWidget(icon_label("shield", T["accent"], 18), 0, Qt.AlignTop)
+        ih.addWidget(lbl("A varredura é somente leitura, fica fora das pastas do sistema e só começa no clique em "
+                         "Varrer agora. Apagar ou mover qualquer arquivo é decisão manual, feita no Explorer. "
+                         "Grupos de possíveis duplicados são listados para conferência antes de qualquer decisão.", "muted", wrap=True), 1)
+        v.addWidget(info)
+        bar = QWidget(); bh = QHBoxLayout(bar); bh.setContentsMargins(0, 0, 0, 0); bh.setSpacing(8)
+        bh.addWidget(lbl("Tamanho mínimo:", "muted"))
+        self.arq_min = QComboBox()
+        for mb in (50, 100, 500):
+            self.arq_min.addItem(f"{mb} MB", mb * 1024 * 1024)
+        self.arq_min.setCurrentIndex(1); bh.addWidget(self.arq_min)
+        self.arq_btn_scan = btn("Varrer agora", "primary", self._scan_arquivos, "search"); bh.addWidget(self.arq_btn_scan)
+        self.arq_btn_cancel = btn("Cancelar", "ghost", self._cancel_arquivos, "stop")
+        self.arq_btn_cancel.setEnabled(False); bh.addWidget(self.arq_btn_cancel); bh.addStretch(); v.addWidget(bar)
+        self.arq_status = lbl("Nenhuma varredura feita ainda. Em discos grandes, a varredura pode demorar alguns minutos.", "muted", wrap=True)
+        v.addWidget(self.arq_status)
+        sa, lay = scroll_page(); self.arq_lay = lay; lay.addStretch(); v.addWidget(sa, 1); return w
+
+    def _scan_arquivos(self):
+        if self.arq_loading:
+            return
+        self.arq_loading = True
+        cancel = threading.Event(); self.arq_cancel = cancel
+        min_size = self.arq_min.currentData()
+        self.arq_btn_scan.setEnabled(False); self.arq_btn_cancel.setEnabled(True); self.arq_min.setEnabled(False)
+        self.arq_status.setText("Varrendo… Pastas do sistema ficam fora da varredura. Cancelar interrompe e mostra o resultado parcial, se houver.")
+        bg(lambda: M.scan_large_files(min_size=min_size, cancel=cancel), self._on_arquivos)
+
+    def _cancel_arquivos(self):
+        if self.arq_cancel is not None:
+            self.arq_cancel.set()
+        self.arq_btn_cancel.setEnabled(False)
+        self.arq_status.setText("Cancelando…")
+
+    def _open_file_loc(self, path):
+        try:
+            ok, msg = M.open_file_location(path)
+        except Exception as e:
+            ok, msg = False, str(e)
+        if not ok:
+            self.info(msg or "Não foi possível abrir a pasta do arquivo.", "warn")
+
+    def _on_arquivos(self, res):
+        self.arq_loading = False
+        self.arq_btn_scan.setEnabled(True); self.arq_btn_cancel.setEnabled(False); self.arq_min.setEnabled(True)
+        self._clear_layout(self.arq_lay)
+        if isinstance(res, Exception) or not isinstance(res, dict):
+            self.arq_status.setText("Não foi possível concluir a varredura.")
+            self.arq_lay.addWidget(lbl(f"Motivo: {res}", "muted", wrap=True)); self.arq_lay.addStretch(); return
+        large = [x for x in (res.get("large") or []) if isinstance(x, dict)]
+        dups = [x for x in (res.get("duplicates") or []) if isinstance(x, dict)]
+        scanned = res.get("scanned")
+        parcial = bool(res.get("truncated")) or (self.arq_cancel is not None and self.arq_cancel.is_set())
+        txt = "Varredura concluída."
+        if scanned is not None:
+            txt += f" {scanned} arquivo(s) examinado(s)."
+        if parcial:
+            txt += " Varredura parcial (limite de tempo ou cancelamento): o resultado pode estar incompleto."
+        self.arq_status.setText(txt)
+        # --- arquivos grandes
+        hdr = QWidget(); hh = QHBoxLayout(hdr); hh.setContentsMargins(2, 6, 2, 0); hh.setSpacing(8)
+        hh.addWidget(lbl("Arquivos grandes", bold=True, size=15))
+        cnt = QLabel(str(len(large))); cnt.setObjectName("count"); hh.addWidget(cnt); hh.addStretch()
+        self.arq_lay.addWidget(hdr)
+        if not large:
+            self.arq_lay.addWidget(lbl("Nenhum arquivo acima do tamanho mínimo foi encontrado nas pastas varridas.", "muted", wrap=True))
+        else:
+            shown = large[:200]
+            self.arq_lay.addWidget(lbl("Clique duplo numa linha, ou o botão Abrir pasta, abre a pasta do arquivo no Explorer.", "muted", wrap=True, size=12))
+            t = make_table(["Arquivo", "Tamanho", "Modificado", ""], stretch=(0,))
+            t.setRowCount(len(shown))
+            for i, x in enumerate(shown):
+                path = str(x.get("path") or "")
+                it = QTableWidgetItem(path); it.setToolTip(path); t.setItem(i, 0, it)
+                t.setItem(i, 1, QTableWidgetItem(M.fmt_size(x["size"]) if x.get("size") is not None else "—"))
+                mod = "—"
+                if x.get("mtime"):
+                    try:
+                        mod = dt.datetime.fromtimestamp(float(x["mtime"])).strftime("%d/%m/%Y %H:%M")
+                    except (TypeError, ValueError, OSError):
+                        mod = "—"
+                t.setItem(i, 2, QTableWidgetItem(mod))
+                t.setCellWidget(i, 3, btn("Abrir pasta", "ghost", lambda pth=path: self._open_file_loc(pth), "folder"))
+                t.setRowHeight(i, 46)
+            t.cellDoubleClicked.connect(lambda r, _c, rows=shown: self._open_file_loc(str(rows[r].get("path") or "")) if 0 <= r < len(rows) else None)
+            t.setMinimumHeight(min(540, 52 + len(shown) * 44))
+            self.arq_lay.addWidget(t)
+            if len(large) > len(shown):
+                self.arq_lay.addWidget(lbl(f"Exibindo os {len(shown)} maiores de {len(large)} encontrados.", "muted", wrap=True, size=12))
+        # --- possíveis duplicados
+        hdr2 = QWidget(); hh2 = QHBoxLayout(hdr2); hh2.setContentsMargins(2, 6, 2, 0); hh2.setSpacing(8)
+        hh2.addWidget(lbl("Possíveis duplicados", bold=True, size=15))
+        cnt2 = QLabel(str(len(dups))); cnt2.setObjectName("count"); hh2.addWidget(cnt2); hh2.addStretch()
+        self.arq_lay.addWidget(hdr2)
+        if not dups:
+            self.arq_lay.addWidget(lbl("Nenhum grupo de possíveis duplicados foi encontrado nas pastas varridas.", "muted", wrap=True))
+        for g in dups[:100]:
+            paths = [str(pth) for pth in (g.get("paths") or [])]
+            c = cartao(); cv = QVBoxLayout(c); cv.setContentsMargins(16, 12, 16, 12); cv.setSpacing(4)
+            cv.addWidget(lbl(f"{M.fmt_size(g['size']) if g.get('size') is not None else '—'} · {len(paths)} cópia(s)", bold=True, size=14))
+            for path in paths[:50]:
+                row = QWidget(); rh = QHBoxLayout(row); rh.setContentsMargins(0, 2, 0, 2); rh.setSpacing(8)
+                pl = lbl(path, "muted", wrap=True, size=12); pl.setToolTip(path); rh.addWidget(pl, 1)
+                rh.addWidget(btn("Abrir pasta", "ghost", lambda pth=path: self._open_file_loc(pth), "folder"), 0, Qt.AlignTop)
+                cv.addWidget(row)
+            if len(paths) > 50:
+                cv.addWidget(lbl(f"Mais {len(paths) - 50} caminho(s) neste grupo, não exibido(s).", "muted", wrap=True, size=12))
+            self.arq_lay.addWidget(c)
+        if len(dups) > 100:
+            self.arq_lay.addWidget(lbl(f"Exibindo 100 de {len(dups)} grupos de possíveis duplicados.", "muted", wrap=True, size=12))
+        self.arq_lay.addStretch()
+        QTimer.singleShot(60, self._refit_page)
+
     # ---------------------------------------------------------- PROGRAMAS
     def set_apps_action(self, key):
         self._apps_action = key
@@ -1908,6 +2281,14 @@ class Janela(QMainWindow):
         lay.addWidget(lbl("Arquivos do programa", "cat"))
         setting("Pasta de logs e relatórios", M.LOG_DIR, btn("Abrir pasta", "ghost", self.open_logs))
         setting("Arquivo de configuração", M.CONFIG_PATH, QLabel(""))
+        lay.addWidget(lbl("Configurações do app", "cat"))
+        cfg_btns = QWidget(); cbh = QHBoxLayout(cfg_btns); cbh.setContentsMargins(0, 0, 0, 0); cbh.setSpacing(8)
+        cbh.addWidget(btn("Exportar configurações", "ghost", self._export_config, "download"))
+        cbh.addWidget(btn("Importar configurações", "ghost", self._import_config, "package"))
+        setting("Exportar e importar",
+                "Arquivo JSON com perfis, notificações e demais preferências do app. "
+                "Na importação, as configurações atuais são substituídas e uma cópia de segurança é guardada antes.",
+                cfg_btns)
         lay.addWidget(lbl("Atalho", "cat"))
         setting("Atalho na Área de Trabalho", "Cria um atalho com o ícone do Shiro Boost.", btn("Criar atalho", "ghost", self.create_shortcut))
         lay.addWidget(lbl("Sobre", "cat"))
@@ -1922,7 +2303,126 @@ class Janela(QMainWindow):
         lay.addWidget(c)
         lay.addStretch(); return sa
 
+    # ---------------------------------------------------------- BUGS E SUGESTÕES
+    def _pg_feedback(self):
+        sa, lay = scroll_page(); lay.setContentsMargins(28, 22, 22, 16)
+        lay.addWidget(header("Bugs e sugestões",
+                             "Relato de problema ou ideia de melhoria. Nada é enviado pelo app: "
+                             "o botão abre a página oficial no navegador, já preenchida, para revisão e envio manual."))
+        c = cartao(); v = QVBoxLayout(c); v.setContentsMargins(16, 14, 16, 14); v.setSpacing(8)
+        v.addWidget(lbl("Tipo", bold=True, size=14))
+        self.fb_kind = QComboBox(); self.fb_kind.addItem("Reportar um bug", "bug"); self.fb_kind.addItem("Enviar uma sugestão", "sugestao")
+        v.addWidget(self.fb_kind)
+        v.addWidget(lbl("Título", bold=True, size=14))
+        self.fb_title = QLineEdit(); self.fb_title.setMaxLength(120)
+        self.fb_title.setPlaceholderText("Resumo curto, ex.: botão de limpeza não responde")
+        v.addWidget(self.fb_title)
+        v.addWidget(lbl("Descrição", bold=True, size=14))
+        self.fb_desc = QPlainTextEdit(); self.fb_desc.setMinimumHeight(150)
+        self.fb_desc.setPlaceholderText("O que aconteceu, em qual página e como repetir. Para sugestão: o que seria útil e por quê.")
+        v.addWidget(self.fb_desc)
+        row = QHBoxLayout(); row.setSpacing(8)
+        self.fb_sys = Toggle(True); row.addWidget(self.fb_sys)
+        row.addWidget(lbl(f"Incluir versão do app e do Windows (v{M.APP_VERSION})", "muted", wrap=True), 1)
+        v.addLayout(row)
+        self.fb_status = lbl("", "muted", wrap=True); v.addWidget(self.fb_status)
+        brow = QHBoxLayout(); brow.setSpacing(8)
+        brow.addWidget(btn("Abrir página de envio", "primary", self._send_feedback, "message"))
+        brow.addWidget(btn("Copiar texto do relato", "ghost", self._copy_feedback, "file-text"))
+        brow.addStretch(); v.addLayout(brow)
+        lay.addWidget(c)
+        lay.addWidget(lbl("É necessária uma conta gratuita do GitHub para concluir o envio na página. "
+                          "Sem conta, o texto pode ser copiado e enviado por outro canal.", "muted", wrap=True))
+        lay.addStretch(); return sa
+
+    def _feedback_data(self):
+        return (self.fb_kind.currentData(), self.fb_title.text(),
+                self.fb_desc.toPlainText(), self.fb_sys.isOn())
+
+    def _send_feedback(self):
+        ok, erro = M.open_feedback(*self._feedback_data())
+        self.fb_status.setText("Página aberta no navegador. Confira o texto e clique em enviar por lá." if ok else erro)
+
+    def _copy_feedback(self):
+        kind, title, desc, sysinfo = self._feedback_data()
+        url, erro = M.feedback_url(kind, title, desc, sysinfo)
+        if erro:
+            self.fb_status.setText(erro); return
+        texto = f"{title.strip()}\n\n{desc.strip()}"
+        if sysinfo:
+            texto += f"\n\nShiro Boost v{M.APP_VERSION} · {platform.platform()}"
+        QGuiApplication.clipboard().setText(texto)
+        self.fb_status.setText("Texto copiado. Cole onde preferir enviar.")
+
     def _set_notify(self, on): self.cfg["notify"] = bool(on); M.save_config(self.cfg)
+
+    def _export_config(self):
+        p, _ = QFileDialog.getSaveFileName(self, "Exportar configurações", "shiro-boost-config.json", "JSON (*.json)")
+        if not p:
+            return
+        try:
+            ok, msg = M.export_config(p, self.cfg)
+        except Exception as e:
+            ok, msg = False, str(e)
+        self.info(msg or ("Configurações exportadas." if ok else "Não foi possível exportar as configurações."),
+                  "info" if ok else "err")
+
+    def _import_config(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Importar configurações", "", "JSON (*.json)")
+        if not p:
+            return
+        if not self.ask("Importar as configurações deste arquivo?\n\n"
+                        f"{p}\n\n"
+                        "As configurações atuais (perfis, notificações e demais preferências) são substituídas. "
+                        "Uma cópia de segurança das configurações atuais é guardada antes da troca."):
+            return
+        try:
+            ok, msg, novo = M.import_config(p)
+        except Exception as e:
+            ok, msg, novo = False, str(e), None
+        if ok and isinstance(novo, dict):
+            self.cfg = novo
+            if hasattr(self, "cf_notify"):
+                self.cf_notify.set_on(bool(self.cfg.get("notify", True)))
+            if hasattr(self, "ag_notify"):
+                self.ag_notify.set_on(bool(self.cfg.get("notify", True)))
+            self._refresh_profiles(); self._refresh_results()
+            self.info(msg or "Configurações importadas.", "info")
+        else:
+            self.info(msg or "Não foi possível importar as configurações. Nada foi alterado.", "err")
+
+    # ---------------------------------------------------------- O QUE MUDOU
+    def _check_whats_new(self):
+        try:
+            pending, versao, itens = M.whats_new_pending(self.cfg)
+        except Exception:
+            return
+        if not pending:
+            # Marca como visto mesmo sem mostrar (instalação nova ou mesma versão):
+            # a próxima abertura não precisa reavaliar, e nada fica pendente por engano.
+            try:
+                M.mark_whats_new_seen(self.cfg)
+            except Exception:
+                pass
+            return
+        dlg = QDialog(self); dlg.setWindowTitle(M.APP_NAME); dlg.setModal(True); dlg.setMinimumWidth(470)
+        v = QVBoxLayout(dlg); v.setContentsMargins(22, 18, 22, 18); v.setSpacing(10)
+        v.addWidget(lbl(f"O que mudou na versão {versao or M.APP_VERSION}", "title", wrap=True))
+        itens = [str(i) for i in (itens or []) if str(i).strip()]
+        if itens:
+            for item in itens:
+                row = QWidget(); rh = QHBoxLayout(row); rh.setContentsMargins(0, 0, 0, 0); rh.setSpacing(8)
+                rh.addWidget(icon_label("shield-check", T["accent"], 16), 0, Qt.AlignTop)
+                rh.addWidget(lbl(item, wrap=True), 1); v.addWidget(row)
+        else:
+            v.addWidget(lbl("Atualização instalada.", "muted", wrap=True))
+        brow = QHBoxLayout(); brow.addStretch()
+        brow.addWidget(btn("Entendi", "primary", dlg.accept)); v.addLayout(brow)
+        dlg.exec()
+        try:
+            M.mark_whats_new_seen(self.cfg)
+        except Exception:
+            pass
 
     # ---------------------------------------------------------- ATUALIZAÇÃO DO APP
     def check_updates(self, manual=False):
@@ -2437,7 +2937,10 @@ class Janela(QMainWindow):
 
     def closeEvent(self, e):
         if self.worker and self.worker.is_alive() and not self.ask("Há uma tarefa em andamento. Sair mesmo assim?"): e.ignore(); return
-        self.cancel.set(); e.accept()
+        self.cancel.set()
+        if getattr(self, "arq_cancel", None) is not None:
+            self.arq_cancel.set()
+        e.accept()
 
 # ---------------------------------------------------------------- início
 def main():

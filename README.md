@@ -14,19 +14,24 @@ Aplicativo para Windows que reúne, em uma interface única, otimizações, manu
 
 ## O que o app faz
 
-- **Painel**: visão geral do sistema, saúde dos discos (vida útil restante), estado das otimizações e resultados medidos (espaço liberado, apps removidos e demais registros reais do uso do app).
+- **Painel**: visão geral do sistema, saúde dos discos (vida útil restante), estado das otimizações e resultados medidos (espaço liberado, apps removidos e demais registros reais do uso do app). Avisos aparecem quando um disco está quase cheio ou quando a saúde de um disco piora desde a última abertura.
+- **Busca global**: campo no topo para achar qualquer página, ajuste ou tarefa digitando parte do nome.
 - **Otimizações**: mais de 30 ajustes do Windows, com filtros por categoria. O estado de cada ajuste é lido do Windows, então o app mostra o que já está aplicado. Cada ajuste pode ser revertido.
 - **Limpeza**: área própria com o tamanho encontrado em cada item (medido sem apagar nada), seleção por categoria e histórico das limpezas realizadas, com o espaço liberado em cada uma.
 - **Debloat**: remoção manual de apps pré-instalados de uma lista curta e conhecida, separados em "Seguro remover" e "Opcional". Nada vem marcado, a remoção vale só para o usuário atual e os apps removidos ficam registrados, com atalho para reinstalar pela Microsoft Store.
+- **Bugs e sugestões**: formulário no app que abre a página oficial de relatos já preenchida, para revisão e envio manual no navegador. Nada é enviado automaticamente.
 - **Drivers**: inventário dos drivers instalados com versão e data, destaque para os mais antigos das classes importantes e atalhos oficiais de atualização (Windows Update e página do fabricante). Nenhum driver é baixado ou instalado pelo app.
 - **Otimizar apps**: detecção de apps conhecidos (Discord, Steam, Spotify, navegadores, OBS, VS Code) com limpeza de cache medida e, onde há configuração documentada, ajuste de aceleração de hardware com backup e desfazer.
+- **Diagnóstico**: leitura de processador, memória, disco do sistema e itens de inicialização, com achados explicados em linguagem simples e atalho para a página relacionada. Sem promessa de ganho de FPS: é uma leitura do estado atual, não um benchmark.
+- **Arquivos grandes**: varredura de arquivos grandes e de possíveis duplicados (confirmados por conteúdo) para revisão manual, com atalho para abrir a pasta de cada um. Pastas do sistema ficam fora da varredura e **nada é apagado pelo app** nessa página.
 - **Manutenção**: reparo do sistema, antivírus, disco, memória, rede e atualizações.
 - **Inicialização**: liga e desliga os programas e tarefas que abrem junto com o Windows. Programas também podem ser removidos da inicialização (só a entrada é apagada, o programa continua instalado) e restaurados depois na seção Removidos.
 - **Restauração**: cria e lista pontos de restauração.
 - **Programas**: instalação e atualização de programas por categoria (via winget).
 - **Ferramentas**: saúde dos discos, histórico de execuções, liberar RAM, reiniciar o Explorer e manutenção automática agendada.
 - **Relatório e logs**: relatório de cada execução e histórico.
-- **Configurações**: preferências do próprio app e verificação de atualizações.
+- **Configurações**: preferências do próprio app, verificação de atualizações e exportação/importação das configurações (perfis e registros) em um arquivo único, com backup automático antes de importar.
+- **O que mudou**: depois de atualizar, a primeira abertura mostra um resumo das novidades da versão.
 
 ## Regras de segurança do projeto
 
